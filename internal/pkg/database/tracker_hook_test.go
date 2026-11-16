@@ -2,8 +2,14 @@ package database
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/token"
@@ -127,5 +133,219 @@ func TestTrackerHookIntegration(t *testing.T) {
 	expectedSQL := "update pemeriksaan_ranap set keluhan = |Pusing berputar| where no_rawat = |2026/10/26/000001|"
 	if capturedQuery != expectedSQL {
 		t.Errorf("expected SQL:\n%s\ngot:\n%s", expectedSQL, capturedQuery)
+	}
+	_ = hook.Shutdown(context.Background())
+}
+
+func TestFormatTrackerSQL_InsertPreservesLiteralsOptionA(t *testing.T) {
+	t.Run("resep_obat mixed ? and date/time literals", func(t *testing.T) {
+		query := `
+			INSERT INTO resep_obat (
+				no_resep, tgl_perawatan, jam, no_rawat, kd_dokter,
+				tgl_peresepan, jam_peresepan, status, tgl_penyerahan, jam_penyerahan
+			) VALUES (?, '0000-00-00', '00:00:00', ?, ?, ?, ?, ?, '0000-00-00', '00:00:00')`
+		args := []any{"202611160001", "2026/11/16/000001", "DK001", "2026-11-16", "10:15:00", "ralan"}
+
+		got, ok := FormatTrackerSQL(query, args)
+		if !ok {
+			t.Fatal("expected isCUD=true")
+		}
+		want := "insert into resep_obat values(|202611160001|0000-00-00|00:00:00|2026/11/16/000001|DK001|2026-11-16|10:15:00|ralan|0000-00-00|00:00:00)"
+		if got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("racikan detail numeric literals and lab string literal", func(t *testing.T) {
+		qRacik := `INSERT INTO resep_dokter_racikan_detail (no_resep, no_racik, kode_brng, p1, p2, kandungan, jml) VALUES (?, ?, ?, 1, 1, ?, ?)`
+		gotRacik, ok := FormatTrackerSQL(qRacik, []any{"202611160001", 1, "B001", "250", 5})
+		if !ok {
+			t.Fatal("expected isCUD=true")
+		}
+		wantRacik := "insert into resep_dokter_racikan_detail values(|202611160001|1|B001|1|1|250|5)"
+		if gotRacik != wantRacik {
+			t.Fatalf("got %q, want %q", gotRacik, wantRacik)
+		}
+
+		qLab := `INSERT INTO permintaan_pemeriksaan_lab (noorder, kd_jenis_prw, stts_bayar) VALUES (?, ?, 'Belum')`
+		gotLab, ok := FormatTrackerSQL(qLab, []any{"PK202611160001", "LAB01"})
+		if !ok {
+			t.Fatal("expected isCUD=true")
+		}
+		wantLab := "insert into permintaan_pemeriksaan_lab values(|PK202611160001|LAB01|Belum)"
+		if gotLab != wantLab {
+			t.Fatalf("got %q, want %q", gotLab, wantLab)
+		}
+	})
+
+	t.Run("UPDATE ignores question mark inside SQL string literal", func(t *testing.T) {
+		query := "UPDATE pemeriksaan_ralan SET keluhan = 'Demam?' WHERE no_rawat = ?"
+		got, ok := FormatTrackerSQL(query, []any{"2026/11/16/000001"})
+		if !ok {
+			t.Fatal("expected isCUD=true")
+		}
+		want := "update pemeriksaan_ralan set keluhan = 'Demam?' where no_rawat = |2026/11/16/000001|"
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+}
+
+type txStubRecordedExec struct {
+	query string
+	args  []any
+}
+
+type txStubDriver struct {
+	mu          sync.Mutex
+	trackerSQLs []txStubRecordedExec
+}
+
+func (d *txStubDriver) Open(_ string) (driver.Conn, error) {
+	return &txStubConn{drv: d}, nil
+}
+
+type txStubConn struct {
+	drv *txStubDriver
+}
+
+func (c *txStubConn) Prepare(query string) (driver.Stmt, error) {
+	return &txStubStmt{conn: c, query: query}, nil
+}
+func (c *txStubConn) Close() error              { return nil }
+func (c *txStubConn) Begin() (driver.Tx, error) { return &txStubTx{}, nil }
+func (c *txStubConn) BeginTx(_ context.Context, _ driver.TxOptions) (driver.Tx, error) {
+	return &txStubTx{}, nil
+}
+
+func (c *txStubConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if strings.Contains(strings.ToLower(query), "trackersql") {
+		c.drv.mu.Lock()
+		c.drv.trackerSQLs = append(c.drv.trackerSQLs, txStubRecordedExec{
+			query: query,
+			args:  namedValuesToAny(args),
+		})
+		c.drv.mu.Unlock()
+	}
+	return driver.RowsAffected(1), nil
+}
+
+type txStubTx struct{}
+
+func (t *txStubTx) Commit() error   { return nil }
+func (t *txStubTx) Rollback() error { return nil }
+
+type txStubStmt struct {
+	conn  *txStubConn
+	query string
+}
+
+func (s *txStubStmt) Close() error  { return nil }
+func (s *txStubStmt) NumInput() int { return -1 }
+func (s *txStubStmt) Exec(_ []driver.Value) (driver.Result, error) {
+	return driver.RowsAffected(1), nil
+}
+func (s *txStubStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	return s.conn.ExecContext(ctx, s.query, args)
+}
+func (s *txStubStmt) Query(_ []driver.Value) (driver.Rows, error) { return nil, nil }
+func (s *txStubStmt) QueryContext(_ context.Context, _ []driver.NamedValue) (driver.Rows, error) {
+	return nil, nil
+}
+
+var trackerTestSeq atomic.Uint64
+
+func TestTrackerDriver_RollbackDiscardsAndCommitBatchesWithGracefulShutdown(t *testing.T) {
+	rawDrv := &txStubDriver{}
+	hook := NewTrackerHook(nil)
+
+	var mu sync.Mutex
+	var tracked []string
+	hook.SetOnTrack(func(sqle, usere string) {
+		mu.Lock()
+		tracked = append(tracked, usere+":"+sqle)
+		mu.Unlock()
+	})
+
+	drvName := fmt.Sprintf("tracker_tx_test_%d", trackerTestSeq.Add(1))
+	sql.Register(drvName, wrapDriverWithTracker(rawDrv, hook))
+	db, err := sql.Open(drvName, "")
+	if err != nil {
+		t.Fatalf("failed to open db: %v", err)
+	}
+	defer db.Close()
+	hook.SetDB(db)
+
+	ctx := context.WithValue(context.Background(), middleware.UserClaimKey, &token.Claims{KodeDokter: "DK001"})
+
+	txRollback, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("BeginTx failed: %v", err)
+	}
+	if _, err := txRollback.ExecContext(ctx, "INSERT INTO resep_obat (no_resep, no_rawat) VALUES (?, ?)", "R001", "2026/11/16/000001"); err != nil {
+		t.Fatalf("ExecContext failed: %v", err)
+	}
+	if err := txRollback.Rollback(); err != nil {
+		t.Fatalf("Rollback failed: %v", err)
+	}
+
+	mu.Lock()
+	if len(tracked) != 0 {
+		t.Fatalf("expected 0 tracked queries after Rollback, got %v", tracked)
+	}
+	mu.Unlock()
+
+	txCommit, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("BeginTx failed: %v", err)
+	}
+	if _, err := txCommit.ExecContext(ctx, "INSERT INTO resep_obat (no_resep, no_rawat) VALUES (?, ?)", "R002", "2026/11/16/000001"); err != nil {
+		t.Fatalf("ExecContext header failed: %v", err)
+	}
+	stmt, err := txCommit.PrepareContext(ctx, "INSERT INTO resep_dokter (no_resep, kode_brng, jml, aturan_pakai) VALUES (?, ?, ?, ?)")
+	if err != nil {
+		t.Fatalf("PrepareContext failed: %v", err)
+	}
+	if _, err := stmt.ExecContext(ctx, "R002", "OB01", 10, "3x1"); err != nil {
+		t.Fatalf("stmt.ExecContext 1 failed: %v", err)
+	}
+	if _, err := stmt.ExecContext(ctx, "R002", "OB02", 5, "2x1"); err != nil {
+		t.Fatalf("stmt.ExecContext 2 failed: %v", err)
+	}
+	_ = stmt.Close()
+
+	mu.Lock()
+	if len(tracked) != 0 {
+		t.Fatalf("expected 0 tracked queries before Commit, got %v", tracked)
+	}
+	mu.Unlock()
+
+	if err := txCommit.Commit(); err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := hook.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown failed: %v", err)
+	}
+
+	mu.Lock()
+	if len(tracked) != 3 {
+		t.Fatalf("expected 3 tracked queries after Commit, got %d: %v", len(tracked), tracked)
+	}
+	mu.Unlock()
+
+	rawDrv.mu.Lock()
+	defer rawDrv.mu.Unlock()
+	if len(rawDrv.trackerSQLs) != 1 {
+		t.Fatalf("expected 1 batched multi-row INSERT into trackersql, got %d", len(rawDrv.trackerSQLs))
+	}
+	wantInsert := "INSERT INTO trackersql (tanggal, sqle, usere) VALUES (NOW(), ?, ?), (NOW(), ?, ?), (NOW(), ?, ?)"
+	if rawDrv.trackerSQLs[0].query != wantInsert {
+		t.Fatalf("unexpected trackersql batch query: %s", rawDrv.trackerSQLs[0].query)
+	}
+	if len(rawDrv.trackerSQLs[0].args) != 6 {
+		t.Fatalf("expected 6 bound args for 3 entries, got %d", len(rawDrv.trackerSQLs[0].args))
 	}
 }

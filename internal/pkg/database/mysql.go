@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net"
@@ -8,7 +9,6 @@ import (
 	"time"
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
-	"github.com/qustavo/sqlhooks/v2"
 
 	"erm-dokter/internal/pkg/logger"
 )
@@ -23,7 +23,7 @@ var (
 func initDriver(log *logger.Logger) {
 	registerOnce.Do(func() {
 		trackerHook = NewTrackerHook(log)
-		sql.Register(DriverNameWithTracker, sqlhooks.Wrap(&mysqlDriver.MySQLDriver{}, trackerHook))
+		sql.Register(DriverNameWithTracker, wrapDriverWithTracker(&mysqlDriver.MySQLDriver{}, trackerHook))
 	})
 	if log != nil && trackerHook != nil {
 		trackerHook.SetLogger(log)
@@ -32,6 +32,13 @@ func initDriver(log *logger.Logger) {
 
 func GetTrackerHook() *TrackerHook {
 	return trackerHook
+}
+
+func ShutdownTracker(ctx context.Context) error {
+	if trackerHook == nil {
+		return nil
+	}
+	return trackerHook.Shutdown(ctx)
 }
 
 func buildDSN(host, port, user, password, dbname string) string {

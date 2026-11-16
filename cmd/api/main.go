@@ -65,7 +65,13 @@ func main() {
 
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error("Server forced to shutdown: %v", err)
+		_ = database.ShutdownTracker(ctx)
+		_ = db.Close()
 		os.Exit(1)
+	}
+
+	if err := database.ShutdownTracker(ctx); err != nil {
+		log.Warn("Tracker SQL shutdown melewati batas waktu: %v", err)
 	}
 
 	log.Info("Server stopped gracefully")

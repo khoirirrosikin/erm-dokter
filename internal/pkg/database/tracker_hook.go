@@ -15,6 +15,12 @@ import (
 	"erm-dokter/internal/pkg/token"
 )
 
+const (
+	trackerQueueCapacity = 1024
+	trackerWorkerCount   = 2
+	trackerWriteTimeout  = 5 * time.Second
+)
+
 var (
 	reUpdate     = regexp.MustCompile(`(?i)\bUPDATE\b`)
 	reSet        = regexp.MustCompile(`(?i)\bSET\b`)
@@ -25,16 +31,72 @@ var (
 	reInsertInto = regexp.MustCompile("(?i)^\\s*insert\\s+into\\s+[`'\"]?([a-zA-Z0-9_]+)[`'\"]?")
 )
 
+type trackerEntry struct {
+	sqle  string
+	usere string
+}
+
 type TrackerHook struct {
 	mu      sync.RWMutex
 	db      *sql.DB
 	logger  *logger.Logger
 	onTrack func(sqle, usere string)
+
+	queueMu sync.RWMutex
+	queue   chan []trackerEntry
+	closed  bool
+	wg      sync.WaitGroup
 }
 
 func NewTrackerHook(log *logger.Logger) *TrackerHook {
-	return &TrackerHook{
+	h := &TrackerHook{
 		logger: log,
+		queue:  make(chan []trackerEntry, trackerQueueCapacity),
+	}
+	h.wg.Add(trackerWorkerCount)
+	for i := 0; i < trackerWorkerCount; i++ {
+		go h.runWorker()
+	}
+	return h
+}
+
+func (h *TrackerHook) runWorker() {
+	defer h.wg.Done()
+	for batch := range h.queue {
+		h.flushBatch(batch)
+	}
+}
+
+func (h *TrackerHook) flushBatch(batch []trackerEntry) {
+	if len(batch) == 0 {
+		return
+	}
+
+	h.mu.RLock()
+	activeDB := h.db
+	log := h.logger
+	h.mu.RUnlock()
+
+	if activeDB == nil {
+		return
+	}
+
+	var sb strings.Builder
+	sb.WriteString("INSERT INTO trackersql (tanggal, sqle, usere) VALUES ")
+	args := make([]any, 0, len(batch)*2)
+	for i, entry := range batch {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString("(NOW(), ?, ?)")
+		args = append(args, entry.sqle, entry.usere)
+	}
+
+	ctxTracker, cancel := context.WithTimeout(context.Background(), trackerWriteTimeout)
+	defer cancel()
+
+	if _, err := activeDB.ExecContext(ctxTracker, sb.String(), args...); err != nil && log != nil {
+		log.Warn("Gagal mencatat query tracker ke trackersql: %v", err)
 	}
 }
 
@@ -56,16 +118,32 @@ func (h *TrackerHook) SetOnTrack(fn func(sqle, usere string)) {
 	h.onTrack = fn
 }
 
-func (h *TrackerHook) Before(ctx context.Context, query string, args ...any) (context.Context, error) {
-	return ctx, nil
-}
-func (h *TrackerHook) After(ctx context.Context, query string, args ...any) (context.Context, error) {
-	sqle, isCUD := FormatTrackerSQL(query, args)
-	if !isCUD {
-		return ctx, nil
+func (h *TrackerHook) Shutdown(ctx context.Context) error {
+	h.queueMu.Lock()
+	if !h.closed {
+		h.closed = true
+		close(h.queue)
 	}
+	h.queueMu.Unlock()
 
-	usere := GetUserFromContext(ctx)
+	done := make(chan struct{})
+	go func() {
+		h.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *TrackerHook) recordEntries(entries []trackerEntry) {
+	if len(entries) == 0 {
+		return
+	}
 
 	h.mu.RLock()
 	activeDB := h.db
@@ -74,27 +152,46 @@ func (h *TrackerHook) After(ctx context.Context, query string, args ...any) (con
 	h.mu.RUnlock()
 
 	if callback != nil {
-		callback(sqle, usere)
+		for _, e := range entries {
+			callback(e.sqle, e.usere)
+		}
 	}
 
 	if activeDB == nil {
-		return ctx, nil
+		return
 	}
 
-	go func() {
-		ctxTracker, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+	batch := make([]trackerEntry, len(entries))
+	copy(batch, entries)
 
-		_, err := activeDB.ExecContext(
-			ctxTracker,
-			"INSERT INTO trackersql (tanggal, sqle, usere) VALUES (NOW(), ?, ?)",
-			sqle, usere,
-		)
-		if err != nil && log != nil {
-			log.Warn("Gagal mencatat query tracker ke trackersql: %v", err)
+	h.queueMu.RLock()
+	defer h.queueMu.RUnlock()
+	if h.closed {
+		return
+	}
+
+	select {
+	case h.queue <- batch:
+	default:
+		if log != nil {
+			log.Warn("Antrean tracker SQL penuh (%d batch), melewatkan %d entri audit", trackerQueueCapacity, len(batch))
 		}
-	}()
+	}
+}
 
+func (h *TrackerHook) Before(ctx context.Context, _ string, _ ...any) (context.Context, error) {
+	return ctx, nil
+}
+
+func (h *TrackerHook) After(ctx context.Context, query string, args ...any) (context.Context, error) {
+	sqle, isCUD := FormatTrackerSQL(query, args)
+	if !isCUD {
+		return ctx, nil
+	}
+	h.recordEntries([]trackerEntry{{
+		sqle:  sqle,
+		usere: GetUserFromContext(ctx),
+	}})
 	return ctx, nil
 }
 
@@ -109,6 +206,19 @@ func FormatTrackerSQL(query string, args []any) (string, bool) {
 		matches := reInsertInto.FindStringSubmatch(trimmed)
 		if len(matches) >= 2 {
 			tableName := strings.ToLower(matches[1])
+			if tuples, ok := extractInsertValuesTuples(trimmed); ok && len(tuples) > 0 {
+				argIdx := 0
+				formattedTuples := make([]string, 0, len(tuples))
+				for _, tuple := range tuples {
+					exprs := splitTopLevelCSV(tuple)
+					vals := make([]string, len(exprs))
+					for i, expr := range exprs {
+						vals[i] = evalInsertValueExpr(expr, args, &argIdx)
+					}
+					formattedTuples = append(formattedTuples, fmt.Sprintf("(|%s)", strings.Join(vals, "|")))
+				}
+				return fmt.Sprintf("insert into %s values%s", tableName, strings.Join(formattedTuples, ", ")), true
+			}
 			formattedArgs := make([]string, len(args))
 			for i, arg := range args {
 				formattedArgs[i] = formatValue(arg)
@@ -129,6 +239,294 @@ func FormatTrackerSQL(query string, args []any) (string, bool) {
 	}
 
 	return "", false
+}
+
+func extractInsertValuesTuples(sqlStr string) ([]string, bool) {
+	valuesPos := findKeywordOutsideQuotes(sqlStr, "VALUES")
+	if valuesPos < 0 {
+		return nil, false
+	}
+
+	rest := sqlStr[valuesPos+len("VALUES"):]
+	var tuples []string
+	i := 0
+	for i < len(rest) {
+		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\n' || rest[i] == '\r' || rest[i] == ',') {
+			i++
+		}
+		if i >= len(rest) || rest[i] != '(' {
+			break
+		}
+		endIdx, ok := findMatchingParen(rest, i)
+		if !ok {
+			return nil, false
+		}
+		tuples = append(tuples, rest[i+1:endIdx])
+		i = endIdx + 1
+	}
+
+	if len(tuples) == 0 {
+		return nil, false
+	}
+	return tuples, true
+}
+
+func findKeywordOutsideQuotes(s string, keyword string) int {
+	kwLen := len(keyword)
+	inSingle := false
+	inDouble := false
+	inBacktick := false
+	depth := 0
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inSingle {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inBacktick {
+			if ch == '`' {
+				inBacktick = false
+			}
+			continue
+		}
+
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			if depth == 0 && i+kwLen <= len(s) && strings.EqualFold(s[i:i+kwLen], keyword) {
+				prevBoundary := i == 0 || !isSQLIdentChar(s[i-1])
+				nextBoundary := i+kwLen == len(s) || !isSQLIdentChar(s[i+kwLen])
+				if prevBoundary && nextBoundary {
+					return i
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func isSQLIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func findMatchingParen(s string, openIdx int) (int, bool) {
+	depth := 0
+	inSingle := false
+	inDouble := false
+
+	for i := openIdx; i < len(s); i++ {
+		ch := s[i]
+		if inSingle {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return -1, false
+}
+
+func splitTopLevelCSV(tuple string) []string {
+	var parts []string
+	start := 0
+	depth := 0
+	inSingle := false
+	inDouble := false
+
+	for i := 0; i < len(tuple); i++ {
+		ch := tuple[i]
+		if inSingle {
+			if ch == '\\' && i+1 < len(tuple) {
+				i++
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(tuple) && tuple[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if ch == '\\' && i+1 < len(tuple) {
+				i++
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(tuple[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, strings.TrimSpace(tuple[start:]))
+	return parts
+}
+
+func evalInsertValueExpr(expr string, args []any, argIdx *int) string {
+	trimmed := strings.TrimSpace(expr)
+	if trimmed == "?" {
+		if *argIdx < len(args) {
+			val := formatValue(args[*argIdx])
+			*argIdx++
+			return val
+		}
+		return "?"
+	}
+	if strings.EqualFold(trimmed, "NULL") {
+		return ""
+	}
+	if len(trimmed) >= 2 && trimmed[0] == '\'' && trimmed[len(trimmed)-1] == '\'' {
+		return unquoteSQLString(trimmed[1 : len(trimmed)-1])
+	}
+	if strings.Contains(trimmed, "?") {
+		var sb strings.Builder
+		inSingle := false
+		for i := 0; i < len(trimmed); i++ {
+			ch := trimmed[i]
+			if inSingle {
+				sb.WriteByte(ch)
+				if ch == '\\' && i+1 < len(trimmed) {
+					i++
+					sb.WriteByte(trimmed[i])
+					continue
+				}
+				if ch == '\'' {
+					if i+1 < len(trimmed) && trimmed[i+1] == '\'' {
+						i++
+						sb.WriteByte(trimmed[i])
+						continue
+					}
+					inSingle = false
+				}
+				continue
+			}
+			if ch == '\'' {
+				inSingle = true
+				sb.WriteByte(ch)
+				continue
+			}
+			if ch == '?' && *argIdx < len(args) {
+				sb.WriteString(formatValue(args[*argIdx]))
+				*argIdx++
+				continue
+			}
+			sb.WriteByte(ch)
+		}
+		return sb.String()
+	}
+	return trimmed
+}
+
+func unquoteSQLString(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' && i+1 < len(s) && s[i+1] == '\'' {
+			sb.WriteByte('\'')
+			i++
+			continue
+		}
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			switch s[i] {
+			case 'n':
+				sb.WriteByte('\n')
+			case 'r':
+				sb.WriteByte('\r')
+			case 't':
+				sb.WriteByte('\t')
+			default:
+				sb.WriteByte(s[i])
+			}
+			continue
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
 }
 
 func GetUserFromContext(ctx context.Context) string {
@@ -193,14 +591,59 @@ func formatValue(v any) string {
 func replacePlaceholders(query string, args []any) string {
 	var sb strings.Builder
 	argIdx := 0
+	inSingle := false
+	inDouble := false
+
 	for i := 0; i < len(query); i++ {
-		if query[i] == '?' && argIdx < len(args) {
+		ch := query[i]
+		if inSingle {
+			sb.WriteByte(ch)
+			if ch == '\\' && i+1 < len(query) {
+				i++
+				sb.WriteByte(query[i])
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(query) && query[i+1] == '\'' {
+					i++
+					sb.WriteByte(query[i])
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			sb.WriteByte(ch)
+			if ch == '\\' && i+1 < len(query) {
+				i++
+				sb.WriteByte(query[i])
+				continue
+			}
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+
+		if ch == '\'' {
+			inSingle = true
+			sb.WriteByte(ch)
+			continue
+		}
+		if ch == '"' {
+			inDouble = true
+			sb.WriteByte(ch)
+			continue
+		}
+
+		if ch == '?' && argIdx < len(args) {
 			sb.WriteString("|")
 			sb.WriteString(formatValue(args[argIdx]))
 			sb.WriteString("|")
 			argIdx++
 		} else {
-			sb.WriteByte(query[i])
+			sb.WriteByte(ch)
 		}
 	}
 	return sb.String()
