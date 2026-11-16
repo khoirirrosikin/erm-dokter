@@ -62,6 +62,7 @@ type mockRawatJalanService struct {
 	rawatjalan.Service
 	riwayatKunjunganPasienFunc func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
 	getWaktuRegistrasiFunc     func(ctx context.Context, noRawat string) (string, string, bool, error)
+	getInfoRegistrasiFunc      func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
 }
 
 func (m *mockRawatJalanService) RiwayatKunjunganPasien(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error) {
@@ -77,6 +78,26 @@ func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat 
 	}
 	now := time.Now()
 	return now.Format("2006-01-02"), now.Add(-1 * time.Hour).Format("15:04:05"), true, nil
+}
+
+func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+	if m.getInfoRegistrasiFunc != nil {
+		return m.getInfoRegistrasiFunc(ctx, noRawat)
+	}
+	tgl, jam, exists, err := m.GetWaktuRegistrasi(ctx, noRawat)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
+	}
+	return &rawatjalan.InfoRegistrasiPasien{
+		TanggalRegistrasi: tgl,
+		JamRegistrasi:     jam,
+		KodePenjamin:      "UMU",
+		StatusBayar:       "Belum Bayar",
+		StatusPemeriksaan: "Belum",
+	}, nil
 }
 
 type mockRawatInapService struct {
@@ -111,15 +132,44 @@ func TestDaftarKesadaran(t *testing.T) {
 		t.Fatalf("expected 11 items in daftar kesadaran, got %d", len(daftar))
 	}
 
-	foundComposMentis := false
+	expectedRalan := map[string]bool{
+		"Compos Mentis": true,
+		"Somnolence":    true,
+		"Sopor":         true,
+		"Coma":          true,
+		"Alert":         true,
+		"Confusion":     true,
+		"Voice":         true,
+		"Pain":          true,
+		"Unresponsive":  true,
+		"Apatis":        true,
+		"Delirium":      true,
+	}
 	for _, item := range daftar {
-		if item.Value == "Compos Mentis" && item.Label == "Compos Mentis" {
-			foundComposMentis = true
-			break
+		if item.Value != item.Label {
+			t.Errorf("expected Value == Label, got %q vs %q", item.Value, item.Label)
+		}
+		if !expectedRalan[item.Value] {
+			t.Errorf("unexpected value %q in default/ralan daftar kesadaran", item.Value)
 		}
 	}
-	if !foundComposMentis {
-		t.Error("expected 'Compos Mentis' to be in daftar kesadaran")
+
+	daftarRanap := svc.DaftarKesadaranByStatus(context.Background(), shared.StatusLanjutRawatInap)
+	if len(daftarRanap) != 13 {
+		t.Fatalf("expected 13 items in ranap daftar kesadaran, got %d", len(daftarRanap))
+	}
+	foundUndersedasi := false
+	foundStrip := false
+	for _, item := range daftarRanap {
+		if item.Value == "Undersedasi" {
+			foundUndersedasi = true
+		}
+		if item.Value == "-" {
+			foundStrip = true
+		}
+	}
+	if !foundUndersedasi || !foundStrip {
+		t.Fatalf("expected ranap daftar kesadaran to include 'Undersedasi' and '-', got %+v", daftarRanap)
 	}
 }
 
@@ -1554,6 +1604,94 @@ func TestPemeriksaan_PostCheckoutRanapAndWaktuKeluarCap(t *testing.T) {
 		var fErr *apperror.ForbiddenError
 		if !errors.As(err, &fErr) {
 			t.Fatalf("expected ForbiddenError when > 48h post-checkout, got %v", err)
+		}
+	})
+}
+
+func TestSimpanPemeriksaan_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFunc: func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				StatusPemeriksaan: "Batal",
+			}, nil
+		},
+	}
+	svc := pemeriksaan.NewService(&mockRepository{}, rj, &mockRawatInapService{}, 48, logger.New())
+
+	_, err := svc.SimpanPemeriksaan(context.Background(), "DK001", shared.StatusLanjutRawatJalan, pemeriksaan.SimpanPemeriksaanRequest{
+		NoRawat: "2026/11/16/000001",
+		DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+			TanggalPemeriksaan: now.Format("2006-01-02"),
+			JamPemeriksaan:     now.Add(2 * time.Minute).Format("15:04:05"),
+			Kesadaran:          pemeriksaan.KesadaranComposMentis,
+			Keluhan:            "Demam",
+		},
+	})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
+}
+
+func TestKesadaran_EnumSchemaParityAndModelValidation(t *testing.T) {
+	now := time.Now().Add(-1 * time.Minute)
+	makeBaseData := func(k pemeriksaan.Kesadaran) pemeriksaan.DataPemeriksaan {
+		return pemeriksaan.DataPemeriksaan{
+			TanggalPemeriksaan:  now.Format("2006-01-02"),
+			JamPemeriksaan:      now.Format("15:04:05"),
+			Kesadaran:           k,
+			Keluhan:             "Keluhan",
+			Pemeriksaan:         "Pemeriksaan",
+			Penilaian:           "Penilaian",
+			RencanaTindakLanjut: "RTL",
+			Instruksi:           "Instruksi",
+			Evaluasi:            "Evaluasi",
+		}
+	}
+
+	t.Run("Sanitize menormalisasi input legacy Somnolen dan Koma ke nilai enum DB", func(t *testing.T) {
+		for raw, want := range map[pemeriksaan.Kesadaran]pemeriksaan.Kesadaran{
+			"Somnolen":     pemeriksaan.KesadaranSomnolence,
+			"  somnolen  ": pemeriksaan.KesadaranSomnolence,
+			"Koma":         pemeriksaan.KesadaranComa,
+			"koma":         pemeriksaan.KesadaranComa,
+		} {
+			req := pemeriksaan.SimpanPemeriksaanRequest{
+				NoRawat:         "2026/11/16/000001",
+				DataPemeriksaan: makeBaseData(raw),
+			}
+			req.Sanitize()
+			if req.Kesadaran != want {
+				t.Fatalf("expected sanitized kesadaran %q, got %q", want, req.Kesadaran)
+			}
+			if errs := req.ValidateForStatus(shared.StatusLanjutRawatJalan); errs != nil {
+				t.Fatalf("unexpected validation error for %q: %v", raw, errs)
+			}
+		}
+	})
+
+	t.Run("ValidateForStatus menolak Undersedasi dan '-' pada ralan tetapi menerima pada ranap", func(t *testing.T) {
+		for _, k := range []pemeriksaan.Kesadaran{pemeriksaan.KesadaranUndersedasi, pemeriksaan.KesadaranStrip} {
+			reqSimpan := pemeriksaan.SimpanPemeriksaanRequest{
+				NoRawat:         "2026/11/16/000001",
+				DataPemeriksaan: makeBaseData(k),
+			}
+			reqSimpan.Sanitize()
+			errsRalan := reqSimpan.ValidateForStatus(shared.StatusLanjutRawatJalan)
+			if errsRalan == nil || errsRalan["kesadaran"] == "" {
+				t.Fatalf("expected ValidationError on kesadaran for ralan %q, got %v", k, errsRalan)
+			}
+
+			reqUpdate := pemeriksaan.UpdatePemeriksaanRequest{
+				DataPemeriksaan: makeBaseData(k),
+			}
+			reqUpdate.Sanitize()
+			if errsRanap := reqUpdate.ValidateForStatus(shared.StatusLanjutRawatInap); errsRanap != nil {
+				t.Fatalf("expected nil validation error on ranap for %q, got %v", k, errsRanap)
+			}
 		}
 	})
 }

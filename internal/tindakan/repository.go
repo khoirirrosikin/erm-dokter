@@ -64,8 +64,8 @@ func (r *repository) DaftarTindakanLab(ctx context.Context, kategori shared.Kate
 	dataQuery := fmt.Sprintf(`
 		SELECT 
 			kd_jenis_prw,
-			nm_perawatan,
-			total_byr
+			COALESCE(nm_perawatan, '') AS nm_perawatan,
+			COALESCE(total_byr, 0) AS total_byr
 		FROM jns_perawatan_lab
 		%s
 		ORDER BY nm_perawatan ASC
@@ -100,8 +100,8 @@ func (r *repository) GetDetailTindakanLab(ctx context.Context, kategori shared.K
 	tindakanQuery := `
 		SELECT 
 			kd_jenis_prw,
-			nm_perawatan,
-			total_byr
+			COALESCE(nm_perawatan, '') AS nm_perawatan,
+			COALESCE(total_byr, 0) AS total_byr
 		FROM jns_perawatan_lab
 		WHERE status = '1' AND kategori = ? AND kd_jenis_prw = ?
 	`
@@ -281,8 +281,8 @@ func (r *repository) DaftarTindakanRadiologi(ctx context.Context, filter FilterD
 	dataQuery := fmt.Sprintf(`
 		SELECT 
 			kd_jenis_prw,
-			nm_perawatan,
-			total_byr
+			COALESCE(nm_perawatan, '') AS nm_perawatan,
+			COALESCE(total_byr, 0) AS total_byr
 		FROM jns_perawatan_radiologi
 		%s
 		ORDER BY nm_perawatan ASC
@@ -317,8 +317,8 @@ func (r *repository) GetDetailTindakanRadiologi(ctx context.Context, kodeTindaka
 	query := `
 		SELECT 
 			kd_jenis_prw,
-			nm_perawatan,
-			total_byr
+			COALESCE(nm_perawatan, '') AS nm_perawatan,
+			COALESCE(total_byr, 0) AS total_byr
 		FROM jns_perawatan_radiologi
 		WHERE status = '1' AND kd_jenis_prw = ?
 	`

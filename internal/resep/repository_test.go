@@ -414,3 +414,71 @@ func TestSimpanResep_RetryDeadlockAndDuplicate_CleanRollbackAndStmtClose(t *test
 	})
 }
 
+type zeroAffectedDriver struct {
+	queries   []string
+	rollbacks atomic.Int32
+}
+
+func (d *zeroAffectedDriver) Connect(context.Context) (driver.Conn, error) {
+	return &zeroAffectedConn{drv: d}, nil
+}
+func (d *zeroAffectedDriver) Driver() driver.Driver { return nil }
+
+type zeroAffectedConn struct {
+	drv *zeroAffectedDriver
+}
+
+func (c *zeroAffectedConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unexpected Prepare after failed header guard")
+}
+func (c *zeroAffectedConn) Close() error { return nil }
+func (c *zeroAffectedConn) Begin() (driver.Tx, error) {
+	return &zeroAffectedTx{drv: c.drv}, nil
+}
+func (c *zeroAffectedConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.drv.queries = append(c.drv.queries, query)
+	return driver.RowsAffected(0), nil
+}
+
+type zeroAffectedTx struct {
+	drv *zeroAffectedDriver
+}
+
+func (t *zeroAffectedTx) Commit() error { return nil }
+func (t *zeroAffectedTx) Rollback() error {
+	t.drv.rollbacks.Add(1)
+	return nil
+}
+
+func TestRepository_UpdateAndHapusResep_AtomicUnlockedGuard(t *testing.T) {
+	drv := &zeroAffectedDriver{}
+	db := sql.OpenDB(drv)
+	defer db.Close()
+	repo := NewRepository(db)
+
+	_, err := repo.UpdateResep(context.Background(), "202611160001", SimpanResepRequest{
+		TanggalPeresepan: "2026-11-16",
+		JamPeresepan:     "10:00:00",
+		ResepDokter: []ResepDokterInput{
+			{ItemObatInput: ItemObatInput{KodeObat: "OB01", Jumlah: 5}, AturanPakai: "3x1"},
+		},
+	})
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows when pharmacy validated concurrently, got %v", err)
+	}
+	if len(drv.queries) != 1 || drv.rollbacks.Load() != 1 {
+		t.Fatalf("expected UpdateResep to abort after 1 guarded UPDATE without touching child tables, got queries=%d rollbacks=%d", len(drv.queries), drv.rollbacks.Load())
+	}
+	if !strings.Contains(drv.queries[0], "tgl_perawatan") || strings.Contains(strings.ToUpper(drv.queries[0]), "FOR UPDATE") {
+		t.Fatalf("expected unlocked guard without FOR UPDATE in UPDATE resep_obat, got: %s", drv.queries[0])
+	}
+
+	err = repo.HapusResep(context.Background(), "202611160001")
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows on guarded HapusResep, got %v", err)
+	}
+	if len(drv.queries) != 2 || !strings.HasPrefix(drv.queries[1], "DELETE FROM resep_obat WHERE no_resep = ? AND ") {
+		t.Fatalf("expected single guarded DELETE FROM resep_obat, got: %v", drv.queries)
+	}
+}
+

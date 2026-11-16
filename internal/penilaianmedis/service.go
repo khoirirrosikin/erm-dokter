@@ -2,6 +2,7 @@ package penilaianmedis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -82,14 +83,24 @@ func (s *service) validasiKepemilikanDokter(kodeDokterPembuat, namaDokterPembuat
 }
 
 func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tglPenilaian string, statusLanjut shared.StatusLanjut, aksi string) error {
-	tanggalRegistrasi, jamRegistrasi, exists, err := s.rawatJalanService.GetWaktuRegistrasi(ctx, noRawat)
+	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return err
+		}
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
 	}
-	if !exists {
+	if infoRegistrasi == nil {
 		return apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
 	}
+	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
+		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, penilaian medis tidak dapat %s", aksi))
+	}
+
+	tanggalRegistrasi := infoRegistrasi.TanggalRegistrasi
+	jamRegistrasi := infoRegistrasi.JamRegistrasi
 
 	waktuRegistrasi, err := shared.ParseWaktu(tanggalRegistrasi, jamRegistrasi)
 	if err != nil {

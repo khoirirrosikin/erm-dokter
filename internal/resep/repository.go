@@ -68,7 +68,6 @@ func (r *repository) queryResep(ctx context.Context, whereClause string, paramVa
 		SELECT COUNT(*)
 		FROM resep_obat ro
 		INNER JOIN reg_periksa rp ON rp.no_rawat = ro.no_rawat
-		INNER JOIN dokter d ON d.kd_dokter = ro.kd_dokter
 		WHERE %s AND ro.tgl_peresepan != '0000-00-00'%s%s`, whereClause, statusCondition, tanggalCondition)
 
 	countArgs := []any{paramValue}
@@ -95,7 +94,7 @@ func (r *repository) queryResep(ctx context.Context, whereClause string, paramVa
 			COALESCE(ro.jam, '') AS jam_perawatan,
 			COALESCE(DATE_FORMAT(ro.tgl_penyerahan, '%%Y-%%m-%%d'), '') AS tanggal_penyerahan,
 			COALESCE(ro.jam_penyerahan, '') AS jam_penyerahan,
-			ro.status,
+			COALESCE(ro.status, '') AS status,
 			ro.kd_dokter,
 			COALESCE(d.nm_dokter, '') AS nama_dokter
 		FROM resep_obat ro
@@ -178,12 +177,12 @@ func (r *repository) loadResepDokter(ctx context.Context, listNoResep []string, 
 
 	query := fmt.Sprintf(`
 		SELECT 
-			rd.no_resep,
-			rd.kode_brng AS kode_obat,
+			COALESCE(rd.no_resep, '') AS no_resep,
+			COALESCE(rd.kode_brng, '') AS kode_obat,
 			COALESCE(dtb.nama_brng, '') AS nama_obat,
-			rd.jml,
+			COALESCE(rd.jml, 0) AS jml,
 			COALESCE(dtb.kode_sat, '') AS satuan,
-			rd.aturan_pakai
+			COALESCE(rd.aturan_pakai, '') AS aturan_pakai
 		FROM resep_dokter rd
 		LEFT JOIN databarang dtb ON rd.kode_brng = dtb.kode_brng
 		WHERE rd.no_resep IN (%s)`, inPlaceholders)
@@ -293,8 +292,8 @@ func (r *repository) loadResepRacikan(ctx context.Context, listNoResep []string,
 			rdrd.no_racik,
 			rdrd.kode_brng,
 			COALESCE(dtb.nama_brng, '') AS nama_obat,
-			rdrd.kandungan,
-			rdrd.jml,
+			COALESCE(rdrd.kandungan, '') AS kandungan,
+			COALESCE(rdrd.jml, 0) AS jml,
 			COALESCE(dtb.kode_sat, '') AS satuan
 		FROM resep_dokter_racikan_detail rdrd
 		LEFT JOIN databarang dtb ON rdrd.kode_brng = dtb.kode_brng
@@ -445,7 +444,7 @@ func (r *repository) DetailResep(ctx context.Context, noResep string) (*Resep, e
 			COALESCE(ro.jam, '') AS jam_perawatan,
 			COALESCE(DATE_FORMAT(ro.tgl_penyerahan, '%Y-%m-%d'), '') AS tanggal_penyerahan,
 			COALESCE(ro.jam_penyerahan, '') AS jam_penyerahan,
-			ro.status,
+			COALESCE(ro.status, '') AS status,
 			ro.kd_dokter,
 			COALESCE(d.nm_dokter, '') AS nama_dokter
 		FROM resep_obat ro
@@ -489,33 +488,18 @@ func (r *repository) DetailResep(ctx context.Context, noResep string) (*Resep, e
 	return &listResep[0], nil
 }
 
+const resepUnlockedGuard = `COALESCE(DATE_FORMAT(tgl_perawatan, '%Y-%m-%d'), '') IN ('', '0000-00-00')
+	AND jam = '00:00:00'
+	AND COALESCE(DATE_FORMAT(tgl_penyerahan, '%Y-%m-%d'), '') IN ('', '0000-00-00')
+	AND jam_penyerahan = '00:00:00'`
+
 func (r *repository) HapusResep(ctx context.Context, noResep string) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	deleteQuery := "DELETE FROM resep_obat WHERE no_resep = ? AND " + resepUnlockedGuard
+	res, err := r.db.ExecContext(ctx, deleteQuery, noResep)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, "DELETE FROM resep_dokter_racikan_detail WHERE no_resep = ?", noResep); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, "DELETE FROM resep_dokter_racikan WHERE no_resep = ?", noResep); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, "DELETE FROM resep_dokter WHERE no_resep = ?", noResep); err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx, "DELETE FROM resep_obat WHERE no_resep = ?", noResep)
-	if err != nil {
-		return err
-	}
-	if err := database.CheckRowsAffected(res); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return database.CheckRowsAffected(res)
 }
 
 func (r *repository) UpdateResep(ctx context.Context, noResep string, req SimpanResepRequest) (*Resep, error) {
@@ -525,7 +509,7 @@ func (r *repository) UpdateResep(ctx context.Context, noResep string, req Simpan
 	}
 	defer tx.Rollback()
 
-	updateQuery := `UPDATE resep_obat SET tgl_peresepan = ?, jam_peresepan = ? WHERE no_resep = ?`
+	updateQuery := "UPDATE resep_obat SET tgl_peresepan = ?, jam_peresepan = ? WHERE no_resep = ? AND " + resepUnlockedGuard
 	res, err := tx.ExecContext(ctx, updateQuery, req.TanggalPeresepan, req.JamPeresepan, noResep)
 	if err != nil {
 		return nil, err

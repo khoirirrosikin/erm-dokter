@@ -34,11 +34,19 @@ type Service interface {
 type service struct {
 	repo           Repository
 	log            *logger.Logger
+	maxEditJam     int
 	urlAntreanPoli string
 	httpClient     *http.Client
 }
 
 func NewService(repo Repository, log *logger.Logger, urlAntreanPoli ...string) Service {
+	return NewServiceWithMaxEditJam(repo, log, 48, urlAntreanPoli...)
+}
+
+func NewServiceWithMaxEditJam(repo Repository, log *logger.Logger, maxEditJam int, urlAntreanPoli ...string) Service {
+	if maxEditJam <= 0 {
+		maxEditJam = 48
+	}
 	var antreanURL string
 	if len(urlAntreanPoli) > 0 {
 		antreanURL = strings.TrimSpace(urlAntreanPoli[0])
@@ -46,6 +54,7 @@ func NewService(repo Repository, log *logger.Logger, urlAntreanPoli ...string) S
 	return &service{
 		repo:           repo,
 		log:            log,
+		maxEditJam:     maxEditJam,
 		urlAntreanPoli: antreanURL,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
@@ -170,17 +179,77 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 		return nil, apperror.NewBusinessError("Nomor rawat wajib diisi")
 	}
 
-	kdPoli = strings.TrimSpace(kdPoli)
-	if kdPoli == "" {
-		var err error
-		kdPoli, err = s.repo.GetKodePoliByNoRawat(ctx, noRawat, kodeDokter)
-		if err != nil {
-			s.log.Error("Gagal mengambil kode poli untuk no_rawat %s: %v", noRawat, err)
-			return nil, err
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return nil, apperror.NewForbiddenError("Identitas dokter wajib tersedia untuk memanggil antrean")
+	}
+
+	info, err := s.repo.GetInfoPanggilAntrean(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal mengambil info panggil antrean untuk no_rawat %s: %v", noRawat, err)
+		return nil, err
+	}
+	if info == nil {
+		return nil, apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
+	}
+
+	isAsal := strings.TrimSpace(info.KodeDokterAsal) == kodeDokter
+	isRujukan := strings.TrimSpace(info.KodeDokterRujukan) == kodeDokter
+	if !isAsal && !isRujukan {
+		return nil, apperror.NewForbiddenError("Anda tidak memiliki akses untuk memanggil antrean pasien ini")
+	}
+
+	if strings.EqualFold(strings.TrimSpace(info.StatusPemeriksaan), string(StatusBatal)) {
+		return nil, apperror.NewBusinessError("Kunjungan pasien berstatus batal, antrean tidak dapat dipanggil")
+	}
+
+	now := time.Now()
+	todayStr := now.Format("2006-01-02")
+	tglReg := strings.TrimSpace(info.TanggalRegistrasi)
+	if tglReg != "" {
+		if tglReg > todayStr {
+			return nil, apperror.NewBusinessError("Kunjungan untuk jadwal tanggal mendatang belum dapat dipanggil")
+		}
+		jamReg := strings.TrimSpace(info.JamRegistrasi)
+		if jamReg == "" {
+			jamReg = "00:00:00"
+		}
+		waktuRegistrasi, errParse := shared.ParseWaktu(tglReg, jamReg)
+		if errParse != nil {
+			s.log.Error("Gagal parse waktu registrasi no_rawat %s (%s %s): %v", noRawat, tglReg, jamReg, errParse)
+			return nil, errParse
+		}
+		batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+		if now.After(batasWaktu) {
+			return nil, apperror.NewForbiddenError(
+				fmt.Sprintf("Antrean kunjungan tidak dapat dipanggil, melewati batas %d jam sejak registrasi", s.maxEditJam),
+			)
 		}
 	}
 
-	if kdPoli == "" {
+	poliAsal := strings.TrimSpace(info.KodePoliAsal)
+	poliRujukan := strings.TrimSpace(info.KodePoliRujukan)
+	reqPoli := strings.TrimSpace(kdPoli)
+
+	var resolvedPoli string
+	switch {
+	case isAsal && isRujukan:
+		if reqPoli != "" && strings.EqualFold(reqPoli, poliRujukan) {
+			resolvedPoli = poliRujukan
+		} else if reqPoli != "" && strings.EqualFold(reqPoli, poliAsal) {
+			resolvedPoli = poliAsal
+		} else if poliRujukan != "" {
+			resolvedPoli = poliRujukan
+		} else {
+			resolvedPoli = poliAsal
+		}
+	case isRujukan:
+		resolvedPoli = poliRujukan
+	default:
+		resolvedPoli = poliAsal
+	}
+
+	if resolvedPoli == "" {
 		return nil, apperror.NewNotFoundError("Kode poli tidak ditemukan untuk nomor rawat ini")
 	}
 
@@ -192,7 +261,7 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 
 	formData := url.Values{}
 	formData.Set("no_rawat", noRawat)
-	formData.Set("kd_poli", kdPoli)
+	formData.Set("kd_poli", resolvedPoli)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, strings.NewReader(formData.Encode()))
 	if err != nil {
@@ -214,11 +283,11 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 		return nil, apperror.NewBusinessError(fmt.Sprintf("Server display antrean merespon status error %d", resp.StatusCode))
 	}
 
-	s.log.Info("Berhasil panggil antrean display untuk no_rawat: %s, kd_poli: %s", noRawat, kdPoli)
+	s.log.Info("Berhasil panggil antrean display untuk no_rawat: %s, kd_poli: %s", noRawat, resolvedPoli)
 
 	return &HasilPanggilAntrean{
 		NoRawat:  noRawat,
-		KodePoli: kdPoli,
+		KodePoli: resolvedPoli,
 	}, nil
 }
 

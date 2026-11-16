@@ -39,7 +39,7 @@ func (h *Handler) RegisterRoutes(
 	mux.HandleFunc("GET /api/v1/rawat-jalan/antrean", serviceAuthMiddleware(timeoutMiddleware(h.DaftarAntreanDokter)))
 	mux.HandleFunc("GET /api/v1/rawat-jalan/{id_kunjungan}", authMiddleware(timeoutMiddleware(h.DetailKunjungan)))
 	mux.HandleFunc("PUT /api/v1/rawat-jalan/{id_kunjungan}/status", authMiddleware(timeoutMiddleware(h.UpdateStatusPasien)))
-	mux.HandleFunc("POST /api/v1/rawat-jalan/{id_kunjungan}/panggil", serviceAuthMiddleware(timeoutMiddleware(h.PanggilAntrean)))
+	mux.HandleFunc("POST /api/v1/rawat-jalan/{id_kunjungan}/panggil", authMiddleware(timeoutMiddleware(h.PanggilAntrean)))
 }
 
 func (h *Handler) DaftarAntreanDokter(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +169,7 @@ func (h *Handler) PanggilAntrean(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
 
-	kodeDokter, err := middleware.GetKodeDokter(r.Context(), true)
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
 	if err != nil {
 		apperror.HandleError(w, err)
 		return

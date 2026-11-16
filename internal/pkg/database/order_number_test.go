@@ -280,3 +280,18 @@ func TestRunOrderTxWithRetry(t *testing.T) {
 	})
 }
 
+func TestIsForeignKeyConstraint(t *testing.T) {
+	if IsForeignKeyConstraint(nil) {
+		t.Fatal("expected false for nil error")
+	}
+	if !IsForeignKeyConstraint(&mysqlDriver.MySQLError{Number: 1451, Message: "Cannot delete or update a parent row"}) {
+		t.Fatal("expected true for MySQL error 1451")
+	}
+	if IsForeignKeyConstraint(&mysqlDriver.MySQLError{Number: 1452, Message: "Cannot add or update a child row"}) {
+		t.Fatal("expected false for child FK error 1452")
+	}
+	if !IsForeignKeyConstraint(errors.New("Error 1451 (23000): Cannot delete or update a parent row: a foreign key constraint fails")) {
+		t.Fatal("expected true for wrapped 1451 error string")
+	}
+}
+

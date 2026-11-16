@@ -90,7 +90,7 @@ func (r *repository) queryRiwayatRadiologi(ctx context.Context, whereClause stri
 			pr.no_rawat,
 			pr.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpr.nm_perawatan, pr.kd_jenis_prw) AS nama_tindakan,
-			pr.status,
+			COALESCE(pr.status, '') AS status,
 			DATE_FORMAT(pr.tgl_periksa, '%%Y-%%m-%%d') AS tanggal_periksa,
 			pr.jam AS jam_periksa,
 			pr.dokter_perujuk AS kd_dokter_perujuk,
@@ -161,7 +161,7 @@ func (r *repository) DetailHasilRadiologi(ctx context.Context, idHasil IdHasilRa
 			pr.no_rawat,
 			pr.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpr.nm_perawatan, pr.kd_jenis_prw) AS nama_tindakan,
-			pr.status,
+			COALESCE(pr.status, '') AS status,
 			DATE_FORMAT(pr.tgl_periksa, '%Y-%m-%d') AS tanggal_periksa,
 			pr.jam AS jam_periksa,
 			pr.dokter_perujuk AS kd_dokter_perujuk,
@@ -676,6 +676,15 @@ func (r *repository) DetailPermintaanRadiologi(ctx context.Context, noPermintaan
 	return &detail, nil
 }
 
+const radiologiUnlockedGuard = `COALESCE(DATE_FORMAT(tgl_sampel, '%Y-%m-%d'), '') IN ('', '0000-00-00')
+	AND jam_sampel = '00:00:00'
+	AND COALESCE(DATE_FORMAT(tgl_hasil, '%Y-%m-%d'), '') IN ('', '0000-00-00')
+	AND jam_hasil = '00:00:00'
+	AND NOT EXISTS (
+		SELECT 1 FROM permintaan_pemeriksaan_radiologi p
+		WHERE p.noorder = permintaan_radiologi.noorder AND p.stts_bayar = 'Sudah'
+	)`
+
 func (r *repository) UpdatePermintaanRadiologi(ctx context.Context, noPermintaan string, req SimpanPermintaanRadiologiRequest, kodeTindakanList []string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -686,8 +695,7 @@ func (r *repository) UpdatePermintaanRadiologi(ctx context.Context, noPermintaan
 	updateHeaderQuery := `
 		UPDATE permintaan_radiologi 
 		SET tgl_permintaan = ?, jam_permintaan = ?, informasi_tambahan = ?, diagnosa_klinis = ?
-		WHERE noorder = ?
-	`
+		WHERE noorder = ? AND ` + radiologiUnlockedGuard
 	res, err := tx.ExecContext(ctx, updateHeaderQuery, req.TanggalPermintaan, req.JamPermintaan, req.InformasiTambahan, req.DiagnosaKlinis, noPermintaan)
 	if err != nil {
 		return err
@@ -716,23 +724,10 @@ func (r *repository) UpdatePermintaanRadiologi(ctx context.Context, noPermintaan
 }
 
 func (r *repository) HapusPermintaanRadiologi(ctx context.Context, noPermintaan string) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	deleteQuery := `DELETE FROM permintaan_radiologi WHERE noorder = ? AND ` + radiologiUnlockedGuard
+	res, err := r.db.ExecContext(ctx, deleteQuery, noPermintaan)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM permintaan_pemeriksaan_radiologi WHERE noorder = ?`, noPermintaan); err != nil {
-		return err
-	}
-
-	res, err := tx.ExecContext(ctx, `DELETE FROM permintaan_radiologi WHERE noorder = ?`, noPermintaan)
-	if err != nil {
-		return err
-	}
-	if err := database.CheckRowsAffected(res); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return database.CheckRowsAffected(res)
 }

@@ -128,7 +128,7 @@ func (d *DataPemeriksaan) Sanitize() {
 	d.BeratBadan = strings.ReplaceAll(strings.TrimSpace(d.BeratBadan), ",", ".")
 	d.SpO2 = strings.TrimSpace(d.SpO2)
 	d.Gcs = strings.TrimSpace(d.Gcs)
-	d.Kesadaran = Kesadaran(strings.TrimSpace(string(d.Kesadaran)))
+	d.Kesadaran = d.Kesadaran.Normalize()
 	d.Keluhan = strings.TrimSpace(d.Keluhan)
 	d.Pemeriksaan = strings.TrimSpace(d.Pemeriksaan)
 	d.Alergi = strings.TrimSpace(d.Alergi)
@@ -140,6 +140,10 @@ func (d *DataPemeriksaan) Sanitize() {
 }
 
 func (d *DataPemeriksaan) Validate(errs apperror.ValidationError) {
+	d.ValidateForStatus(shared.StatusLanjutRawatJalan, errs)
+}
+
+func (d *DataPemeriksaan) ValidateForStatus(statusLanjut shared.StatusLanjut, errs apperror.ValidationError) {
 	tgl, errTgl := time.Parse("2006-01-02", d.TanggalPemeriksaan)
 	if errTgl != nil {
 		errs["tanggal_pemeriksaan"] = "Format tanggal pemeriksaan harus YYYY-MM-DD (2026-01-01)"
@@ -163,7 +167,7 @@ func (d *DataPemeriksaan) Validate(errs apperror.ValidationError) {
 
 	if d.Kesadaran == "" {
 		errs["kesadaran"] = "Tingkat kesadaran wajib diisi"
-	} else if !d.Kesadaran.IsValid() {
+	} else if !d.Kesadaran.IsValidForStatus(statusLanjut) {
 		errs["kesadaran"] = "Tingkat kesadaran tidak valid"
 	}
 
@@ -266,13 +270,17 @@ func (r *SimpanPemeriksaanRequest) Sanitize() {
 }
 
 func (r *SimpanPemeriksaanRequest) Validate() apperror.ValidationError {
+	return r.ValidateForStatus(shared.StatusLanjutRawatJalan)
+}
+
+func (r *SimpanPemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) apperror.ValidationError {
 	errs := make(apperror.ValidationError)
 
 	if r.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
 	}
 
-	r.DataPemeriksaan.Validate(errs)
+	r.DataPemeriksaan.ValidateForStatus(statusLanjut, errs)
 
 	if len(errs) > 0 {
 		return errs
@@ -289,9 +297,13 @@ func (r *UpdatePemeriksaanRequest) Sanitize() {
 }
 
 func (r *UpdatePemeriksaanRequest) Validate() apperror.ValidationError {
+	return r.ValidateForStatus(shared.StatusLanjutRawatJalan)
+}
+
+func (r *UpdatePemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) apperror.ValidationError {
 	errs := make(apperror.ValidationError)
 
-	r.DataPemeriksaan.Validate(errs)
+	r.DataPemeriksaan.ValidateForStatus(statusLanjut, errs)
 
 	if len(errs) > 0 {
 		return errs

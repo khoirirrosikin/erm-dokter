@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"erm-dokter/internal/obat"
+	"erm-dokter/internal/pkg/database"
 	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/rawatinap"
 	"erm-dokter/internal/rawatjalan"
@@ -106,6 +107,9 @@ func (s *service) SimpanResep(ctx context.Context, kodeDokter string, statusLanj
 		s.log.Error("Gagal menyimpan resep obat no_rawat '%s' (%s) oleh dokter '%s': %v", req.NoRawat, statusLanjut, kodeDokter, err)
 		return nil, err
 	}
+	if resep == nil {
+		return nil, fmt.Errorf("data resep gagal dimuat setelah penyimpanan untuk no_rawat '%s'", req.NoRawat)
+	}
 
 	s.log.Info("Berhasil menyimpan resep obat no_resep '%s' untuk no_rawat '%s' (%s %s, %s) oleh dokter '%s'", resep.NoResep, req.NoRawat, req.TanggalPeresepan, req.JamPeresepan, statusLanjut, kodeDokter)
 	return resep, nil
@@ -135,11 +139,8 @@ func (s *service) HapusResep(ctx context.Context, kodeDokter, noRawat, noResep s
 	}
 
 	if err := s.repo.HapusResep(ctx, noResep); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return apperror.NewNotFoundError(
-				"Resep obat tidak ditemukan",
-				fmt.Sprintf("Data resep no_resep '%s' tidak ditemukan", noResep),
-			)
+		if handledErr, ok := s.resolveMutasiResepError(ctx, noRawat, kodeDokter, noResep, statusLanjut, "dihapus", err); ok {
+			return handledErr
 		}
 		s.log.Error("Gagal menghapus resep obat no_resep '%s' untuk no_rawat '%s' oleh dokter '%s': %v", noResep, noRawat, kodeDokter, err)
 		return err
@@ -182,18 +183,49 @@ func (s *service) UpdateResep(ctx context.Context, kodeDokter, noRawat, noResep 
 
 	updatedResep, err := s.repo.UpdateResep(ctx, noResep, req)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, apperror.NewNotFoundError(
-				"Resep obat tidak ditemukan",
-				fmt.Sprintf("Data resep no_resep '%s' tidak ditemukan", noResep),
-			)
+		if handledErr, ok := s.resolveMutasiResepError(ctx, noRawat, kodeDokter, noResep, statusLanjut, "diubah", err); ok {
+			return nil, handledErr
 		}
 		s.log.Error("Gagal memperbarui resep obat no_resep '%s' untuk no_rawat '%s' (%s) oleh dokter '%s': %v", noResep, noRawat, orderStatus, kodeDokter, err)
 		return nil, err
 	}
+	if updatedResep == nil {
+		return nil, apperror.NewNotFoundError(
+			"Resep obat tidak ditemukan",
+			fmt.Sprintf("Data resep no_resep '%s' tidak ditemukan", noResep),
+		)
+	}
 
 	s.log.Info("Berhasil memperbarui resep obat no_resep '%s' untuk no_rawat '%s' (%s %s, %s) oleh dokter '%s'", updatedResep.NoResep, noRawat, req.TanggalPeresepan, req.JamPeresepan, orderStatus, kodeDokter)
 	return updatedResep, nil
+}
+
+func (s *service) resolveMutasiResepError(ctx context.Context, noRawat, kodeDokter, noResep string, statusLanjut shared.StatusLanjut, action string, err error) (error, bool) {
+	if database.IsForeignKeyConstraint(err) {
+		s.log.Warn("Percobaan %s resep no_resep %s oleh dokter %s ditolak oleh constraint FK: %v", action, noResep, kodeDokter, err)
+		return apperror.NewForbiddenError(fmt.Sprintf("Resep obat telah diproses farmasi, tidak dapat %s", action)), true
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		resepTerbaru, detailErr := s.DetailResep(ctx, noResep)
+		if detailErr != nil {
+			var notFound *apperror.NotFoundError
+			if errors.As(detailErr, &notFound) {
+				return detailErr, true
+			}
+			return apperror.NewNotFoundError(
+				"Resep obat tidak ditemukan",
+				fmt.Sprintf("Data resep no_resep '%s' tidak ditemukan", noResep),
+			), true
+		}
+		if valErr := s.validasiAksesDanStatusResep(resepTerbaru, noRawat, kodeDokter, statusLanjut, action); valErr != nil {
+			return valErr, true
+		}
+		return apperror.NewNotFoundError(
+			"Resep obat tidak ditemukan",
+			fmt.Sprintf("Data resep no_resep '%s' tidak ditemukan", noResep),
+		), true
+	}
+	return nil, false
 }
 
 func (s *service) validasiAksesDanStatusResep(resep *Resep, noRawat, kodeDokter string, statusLanjut shared.StatusLanjut, action string) error {
@@ -332,6 +364,13 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 	if err != nil {
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
+	}
+	if infoRegistrasi == nil {
+		return apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
+	}
+
+	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
+		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, resep tidak dapat %s", aksi))
 	}
 
 	if shared.IsPenjaminTerkunciSudahBayar(infoRegistrasi.StatusBayar, infoRegistrasi.KodePenjamin, s.kodePenjaminKunciBayar) {

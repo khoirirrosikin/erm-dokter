@@ -2,6 +2,7 @@ package obat
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
@@ -61,6 +62,12 @@ type FilterDaftarObat struct {
 }
 
 func (f *FilterDaftarObat) Sanitize() {
+	f.Depo = strings.TrimSpace(f.Depo)
+	f.Jenis = strings.TrimSpace(f.Jenis)
+	f.Golongan = strings.TrimSpace(f.Golongan)
+	f.Kategori = strings.TrimSpace(f.Kategori)
+	f.Keyword = strings.TrimSpace(f.Keyword)
+
 	if f.Page <= 0 {
 		f.Page = 1
 	}
@@ -98,8 +105,8 @@ func (f *FilterDaftarObat) Validate() apperror.ValidationError {
 		errs["order_by"] = "Kolom pengurutan tidak valid"
 	}
 
-	keyword := strings.TrimSpace(f.Keyword)
-	if len(keyword) > 0 && len(keyword) < 3 {
+	keywordLen := utf8.RuneCountInString(strings.TrimSpace(f.Keyword))
+	if keywordLen > 0 && keywordLen < 3 {
 		errs["keyword"] = "Kata kunci pencarian minimal 3 karakter"
 	}
 

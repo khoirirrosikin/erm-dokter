@@ -27,6 +27,7 @@ type Config struct {
 	CORSOrigin                  string
 	MaxEditRekamMedisJam        int
 	KodePenjaminKunciBayar      []string
+	KodeDepoFarmasi             []string
 	URLBerkasDigital            string
 	ServiceAPIKey               string
 	KodeBerkasLabPK             []string
@@ -83,9 +84,13 @@ func Load() *Config {
 		raw := strings.TrimSpace(os.Getenv(envKey))
 		var result []string
 		if raw != "" {
+			seen := make(map[string]struct{})
 			for _, k := range strings.Split(raw, ",") {
 				if kTrim := strings.TrimSpace(k); kTrim != "" {
-					result = append(result, kTrim)
+					if _, exists := seen[kTrim]; !exists {
+						seen[kTrim] = struct{}{}
+						result = append(result, kTrim)
+					}
 				}
 			}
 		}
@@ -123,6 +128,7 @@ func Load() *Config {
 		CORSOrigin:                  getEnvOrDefault("CORS_ORIGIN", "*"),
 		MaxEditRekamMedisJam:        maxEditJam,
 		KodePenjaminKunciBayar:      kodePenjaminKunciBayar,
+		KodeDepoFarmasi:             parseKodeSlice("KODE_DEPO_FARMASI"),
 		URLBerkasDigital:            os.Getenv("URL_BERKAS_DIGITAL"),
 		ServiceAPIKey:               strings.TrimSpace(os.Getenv("SERVICE_API_KEY")),
 		KodeBerkasLabPK:             parseKodeSlice("KODE_BERKAS_LAB_PK"),
@@ -160,6 +166,16 @@ func (c *Config) Validate() error {
 		if val == "" {
 			return fmt.Errorf("environment variable %s wajib diisi", key)
 		}
+	}
+	hasValidDepo := false
+	for _, kode := range c.KodeDepoFarmasi {
+		if strings.TrimSpace(kode) != "" {
+			hasValidDepo = true
+			break
+		}
+	}
+	if !hasValidDepo {
+		return fmt.Errorf("environment variable KODE_DEPO_FARMASI wajib diisi")
 	}
 	if err := validateIPOrCIDRList("ALLOWED_IPS", c.AllowedIPs); err != nil {
 		return err

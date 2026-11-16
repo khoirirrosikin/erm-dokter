@@ -2076,3 +2076,165 @@ func TestSimpanResep_DuplicateKodeObatValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestSimpanDanUpdateResep_NilRepoResultDoesNotPanic(t *testing.T) {
+	now := time.Now().Add(-5 * time.Minute)
+	tgl := now.Format("2006-01-02")
+	jam := now.Format("15:04:05")
+	noRawat := "2026/08/28/000001"
+
+	mockRepo := &mockRepository{
+		simpanResepFunc: func(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req resep.SimpanResepRequest) (*resep.Resep, error) {
+			return nil, nil
+		},
+		detailResepFunc: func(ctx context.Context, noResep string) (*resep.Resep, error) {
+			return &resep.Resep{
+				NoResep:           noResep,
+				NoRawat:           noRawat,
+				Status:            "ralan",
+				KodeDokter:        "DK001",
+				TanggalPerawatan:  "0000-00-00",
+				JamPerawatan:      "00:00:00",
+				TanggalPenyerahan: "0000-00-00",
+				JamPenyerahan:     "00:00:00",
+			}, nil
+		},
+		updateResepFunc: func(ctx context.Context, noResep string, req resep.SimpanResepRequest) (*resep.Resep, error) {
+			return nil, nil
+		},
+	}
+
+	svc := resep.NewService(mockRepo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+	req := resep.SimpanResepRequest{
+		NoRawat:          noRawat,
+		TanggalPeresepan: tgl,
+		JamPeresepan:     jam,
+		ResepDokter: []resep.ResepDokterInput{
+			{ItemObatInput: resep.ItemObatInput{KodeObat: "OB001", Jumlah: 5}, AturanPakai: "3x1"},
+		},
+	}
+
+	if _, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatJalan, req); err == nil {
+		t.Fatal("expected error instead of panic when repo.SimpanResep returns (nil, nil)")
+	}
+	if _, err := svc.UpdateResep(context.Background(), "DK001", noRawat, "202608280001", shared.StatusLanjutRawatJalan, req); err == nil {
+		t.Fatal("expected NotFoundError instead of panic when repo.UpdateResep returns (nil, nil)")
+	}
+}
+
+func TestSimpanResep_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+				StatusPemeriksaan: "Batal",
+			}, nil
+		},
+	}
+	svc := resep.NewService(&mockRepository{}, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+
+	_, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatJalan, resep.SimpanResepRequest{
+		NoRawat:          noRawat,
+		TanggalPeresepan: now.Format("2006-01-02"),
+		JamPeresepan:     now.Add(2 * time.Minute).Format("15:04:05"),
+		ResepDokter: []resep.ResepDokterInput{
+			{ItemObatInput: resep.ItemObatInput{KodeObat: "OB001", Jumlah: 5}, AturanPakai: "3x1"},
+		},
+	})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
+}
+
+func TestUpdateAndHapusResep_ConcurrentPharmacyRaceAndFK1451(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	noResep := "202611160001"
+
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFunc: func(ctx context.Context, _ string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodePenjamin:      "BPJ",
+				StatusBayar:       "Belum Bayar",
+				StatusPemeriksaan: "Belum",
+			}, nil
+		},
+	}
+
+	t.Run("UpdateResep resolves concurrent pharmacy validation race to 403 ForbiddenError instead of 404", func(t *testing.T) {
+		detailCalls := 0
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, _ string) (*resep.Resep, error) {
+				detailCalls++
+				if detailCalls == 1 {
+					return &resep.Resep{
+						NoResep:          noResep,
+						NoRawat:          noRawat,
+						KodeDokter:       "DK001",
+						Status:           "ralan",
+						TanggalPerawatan: "0000-00-00",
+						JamPerawatan:     "00:00:00",
+					}, nil
+				}
+				return &resep.Resep{
+					NoResep:          noResep,
+					NoRawat:          noRawat,
+					KodeDokter:       "DK001",
+					Status:           "ralan",
+					TanggalPerawatan: now.Format("2006-01-02"),
+					JamPerawatan:     now.Add(1 * time.Minute).Format("15:04:05"),
+				}, nil
+			},
+			updateResepFunc: func(ctx context.Context, _ string, _ resep.SimpanResepRequest) (*resep.Resep, error) {
+				return nil, sql.ErrNoRows
+			},
+		}
+
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		_, err := svc.UpdateResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan, resep.SimpanResepRequest{
+			NoRawat:          noRawat,
+			TanggalPeresepan: now.Format("2006-01-02"),
+			JamPeresepan:     now.Add(1 * time.Minute).Format("15:04:05"),
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{KodeObat: "OB001", Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		})
+		var fErr *apperror.ForbiddenError
+		if !errors.As(err, &fErr) {
+			t.Fatalf("expected *apperror.ForbiddenError on concurrent pharmacy validation, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("HapusResep maps MySQL FK 1451 (bridging_resep_apotek_bpjs) to 403 ForbiddenError instead of 500", func(t *testing.T) {
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, _ string) (*resep.Resep, error) {
+				return &resep.Resep{
+					NoResep:          noResep,
+					NoRawat:          noRawat,
+					KodeDokter:       "DK001",
+					Status:           "ralan",
+					TanggalPerawatan: "0000-00-00",
+					JamPerawatan:     "00:00:00",
+				}, nil
+			},
+			hapusResepFunc: func(ctx context.Context, _ string) error {
+				return errors.New("Error 1451 (23000): Cannot delete or update a parent row: a foreign key constraint fails (`sik`.`bridging_resep_apotek_bpjs`)")
+			},
+		}
+
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		err := svc.HapusResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan)
+		var fErr *apperror.ForbiddenError
+		if !errors.As(err, &fErr) {
+			t.Fatalf("expected *apperror.ForbiddenError on FK 1451, got %T (%v)", err, err)
+		}
+	})
+}

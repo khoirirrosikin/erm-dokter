@@ -24,12 +24,24 @@ type Repository interface {
 }
 
 type repository struct {
-	db *sql.DB
+	db       *sql.DB
+	kodeDepo []string
 }
 
-func NewRepository(db *sql.DB) Repository {
+func NewRepository(db *sql.DB, kodeDepo ...string) Repository {
+	normalized := make([]string, 0, len(kodeDepo))
+	seen := make(map[string]struct{}, len(kodeDepo))
+	for _, k := range kodeDepo {
+		if trimmed := strings.TrimSpace(k); trimmed != "" {
+			if _, exists := seen[trimmed]; !exists {
+				seen[trimmed] = struct{}{}
+				normalized = append(normalized, trimmed)
+			}
+		}
+	}
 	return &repository{
-		db: db,
+		db:       db,
+		kodeDepo: normalized,
 	}
 }
 
@@ -58,11 +70,21 @@ func (r *repository) DaftarPenjamin(ctx context.Context) ([]Penjamin, error) {
 }
 
 func (r *repository) DaftarDepo(ctx context.Context) ([]Depo, error) {
-	query := fmt.Sprintf(`SELECT kd_bangsal AS kode, nm_bangsal AS nama 
+	if len(r.kodeDepo) == 0 {
+		return make([]Depo, 0), nil
+	}
+
+	placeholders := shared.CreateInPlaceholders(len(r.kodeDepo))
+	args := make([]any, len(r.kodeDepo))
+	for i, k := range r.kodeDepo {
+		args[i] = k
+	}
+
+	query := fmt.Sprintf(`SELECT kd_bangsal AS kode, COALESCE(nm_bangsal, '') AS nama 
 		FROM bangsal 
-		WHERE %s 
-		ORDER BY nm_bangsal ASC`, shared.InClauseDepoFarmasi("kd_bangsal"))
-	rows, err := r.db.QueryContext(ctx, query)
+		WHERE status = '1' AND kd_bangsal IN (%s) 
+		ORDER BY nm_bangsal ASC`, placeholders)
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +107,7 @@ func (r *repository) DaftarDepo(ctx context.Context) ([]Depo, error) {
 }
 
 func (r *repository) DaftarPoliklinik(ctx context.Context) ([]Poliklinik, error) {
-	query := `SELECT kd_poli AS kode, nm_poli AS nama FROM poliklinik WHERE status = '1' ORDER BY nm_poli ASC`
+	query := `SELECT kd_poli AS kode, COALESCE(nm_poli, '') AS nama FROM poliklinik WHERE status = '1' ORDER BY nm_poli ASC`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -110,7 +132,7 @@ func (r *repository) DaftarPoliklinik(ctx context.Context) ([]Poliklinik, error)
 
 func (r *repository) DaftarBangsal(ctx context.Context) ([]Bangsal, error) {
 	query := `
-		SELECT DISTINCT b.kd_bangsal AS kode, b.nm_bangsal AS nama 
+		SELECT DISTINCT b.kd_bangsal AS kode, COALESCE(b.nm_bangsal, '') AS nama 
 		FROM bangsal b 
 		INNER JOIN kamar k ON b.kd_bangsal = k.kd_bangsal 
 		WHERE b.status = '1' AND k.statusdata = '1' 
@@ -191,7 +213,7 @@ func (r *repository) DaftarICD10(ctx context.Context, filter FilterMasterICD) ([
 		return []ICD10{}, 0, nil
 	}
 
-	query := fmt.Sprintf(`SELECT kd_penyakit AS kode, nm_penyakit AS nama 
+	query := fmt.Sprintf(`SELECT kd_penyakit AS kode, COALESCE(nm_penyakit, '') AS nama 
 		FROM penyakit 
 		%s 
 		ORDER BY kd_penyakit ASC 
@@ -242,7 +264,7 @@ func (r *repository) DaftarICD9(ctx context.Context, filter FilterMasterICD) ([]
 		return []ICD9{}, 0, nil
 	}
 
-	query := fmt.Sprintf(`SELECT kode, deskripsi_panjang AS nama 
+	query := fmt.Sprintf(`SELECT kode, COALESCE(deskripsi_panjang, '') AS nama 
 		FROM icd9 
 		%s 
 		ORDER BY kode ASC 
@@ -366,7 +388,7 @@ func (r *repository) CekKeberadaanICD9(ctx context.Context, listKode []string) (
 }
 
 func (r *repository) FetchAllICD10(ctx context.Context) ([]ICD10, error) {
-	query := `SELECT kd_penyakit AS kode, nm_penyakit AS nama 
+	query := `SELECT kd_penyakit AS kode, COALESCE(nm_penyakit, '') AS nama 
 		FROM penyakit 
 		WHERE tampil = 'YA' AND kd_penyakit NOT IN ('-', '00') 
 		ORDER BY kd_penyakit ASC`
@@ -394,7 +416,7 @@ func (r *repository) FetchAllICD10(ctx context.Context) ([]ICD10, error) {
 }
 
 func (r *repository) FetchAllICD9(ctx context.Context) ([]ICD9, error) {
-	query := `SELECT kode, deskripsi_panjang AS nama 
+	query := `SELECT kode, COALESCE(deskripsi_panjang, '') AS nama 
 		FROM icd9 
 		ORDER BY kode ASC`
 

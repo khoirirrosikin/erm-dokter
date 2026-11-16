@@ -41,7 +41,7 @@ func NewRepository(db *sql.DB) Repository {
 func (r *repository) GetDiagnosaByNoRawat(ctx context.Context, noRawat string, status shared.StatusLanjut) ([]DiagnosaPasien, error) {
 	query := `
 		SELECT dp.no_rawat, dp.kd_penyakit, COALESCE(p.nm_penyakit, '') AS nama,
-		       dp.status, dp.prioritas, dp.status_penyakit
+		       dp.status, dp.prioritas, COALESCE(dp.status_penyakit, '') AS status_penyakit
 		FROM diagnosa_pasien dp
 		INNER JOIN penyakit p ON dp.kd_penyakit = p.kd_penyakit
 		WHERE dp.no_rawat = ?
@@ -147,7 +147,7 @@ func (r *repository) GetRiwayatDiagnosaByListNoRawat(ctx context.Context, listNo
 
 	query := fmt.Sprintf(`
 		SELECT dp.no_rawat, dp.kd_penyakit, COALESCE(p.nm_penyakit, '') AS nama,
-		       dp.status, dp.prioritas, dp.status_penyakit
+		       dp.status, dp.prioritas, COALESCE(dp.status_penyakit, '') AS status_penyakit
 		FROM diagnosa_pasien dp
 		INNER JOIN penyakit p ON dp.kd_penyakit = p.kd_penyakit
 		WHERE dp.no_rawat IN (%s)

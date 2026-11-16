@@ -20,25 +20,34 @@ type Repository interface {
 }
 
 type repository struct {
-	db *sql.DB
+	db       *sql.DB
+	kodeDepo []string
 }
 
-func NewRepository(db *sql.DB) Repository {
+func NewRepository(db *sql.DB, kodeDepo ...string) Repository {
+	normalized := make([]string, 0, len(kodeDepo))
+	seen := make(map[string]struct{}, len(kodeDepo))
+	for _, k := range kodeDepo {
+		if trimmed := strings.TrimSpace(k); trimmed != "" {
+			if _, exists := seen[trimmed]; !exists {
+				seen[trimmed] = struct{}{}
+				normalized = append(normalized, trimmed)
+			}
+		}
+	}
 	return &repository{
-		db: db,
+		db:       db,
+		kodeDepo: normalized,
 	}
 }
 
 func buildOrderClause(orderBy, sortOrder string, hasDepo bool) string {
 	switch orderBy {
 	case "stok":
-		if hasDepo {
-			return fmt.Sprintf("gdb.stok %s, dtb.nama_brng ASC, dtb.kode_brng ASC", sortOrder)
-		}
 		return fmt.Sprintf("stok %s, dtb.nama_brng ASC, dtb.kode_brng ASC", sortOrder)
 	case "nama_depo":
 		if hasDepo {
-			return fmt.Sprintf("bg.nm_bangsal %s, dtb.nama_brng ASC, dtb.kode_brng ASC", sortOrder)
+			return "dtb.nama_brng ASC, dtb.kode_brng ASC"
 		}
 		return fmt.Sprintf("dtb.nama_brng %s, dtb.kode_brng ASC", sortOrder)
 	case "nama_jenis":
@@ -52,6 +61,41 @@ func buildOrderClause(orderBy, sortOrder string, hasDepo bool) string {
 	}
 }
 
+func (r *repository) resolveTargetDepo(ctx context.Context, requestedDepo string) (string, string, bool, error) {
+	trimmed := strings.TrimSpace(requestedDepo)
+	if trimmed == "" {
+		return "", "", false, nil
+	}
+
+	if len(r.kodeDepo) > 0 {
+		matched := ""
+		for _, kd := range r.kodeDepo {
+			if strings.EqualFold(kd, trimmed) {
+				matched = kd
+				break
+			}
+		}
+		if matched == "" {
+			return "", "", false, nil
+		}
+		trimmed = matched
+	}
+
+	var kdBangsal, nmBangsal string
+	err := r.db.QueryRowContext(
+		ctx,
+		"SELECT kd_bangsal, COALESCE(nm_bangsal, '') FROM bangsal WHERE kd_bangsal = ? AND status = '1'",
+		trimmed,
+	).Scan(&kdBangsal, &nmBangsal)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return strings.TrimSpace(kdBangsal), nmBangsal, true, nil
+}
+
 func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([]Obat, int64, error) {
 	orderBy := strings.ToLower(strings.TrimSpace(filter.OrderBy))
 	if orderBy == "" {
@@ -62,88 +106,59 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 		sortOrder = "DESC"
 	}
 
-	var baseFrom string
-	var selectCols string
-	var conditions []string
-	var args []any
+	page := filter.Page
+	if page <= 0 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
 
-	if filter.Depo != "" {
-		baseFrom = `FROM databarang dtb 
-			INNER JOIN gudangbarang gdb ON dtb.kode_brng = gdb.kode_brng 
-			INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal
-			INNER JOIN kategori_barang kb ON dtb.kode_kategori = kb.kode 
-			INNER JOIN golongan_barang gb ON dtb.kode_golongan = gb.kode 
-			INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns
-			WHERE dtb.status = '1'`
-
-		selectCols = `SELECT 
-			dtb.kode_brng AS kode_obat,
-			dtb.nama_brng AS nama_obat,
-			dtb.letak_barang AS komposisi,
-			dtb.ralan AS harga,
-			dtb.kode_sat AS satuan,
-			gdb.stok,
-			dtb.kapasitas,
-			gdb.kd_bangsal AS kode_depo,
-			bg.nm_bangsal AS nama_depo,
-			dtb.kdjns AS kode_jenis,
-			jn.nama AS nama_jenis,
-			dtb.kode_golongan AS kode_golongan,
-			gb.nama AS nama_golongan,
-			dtb.kode_kategori AS kode_kategori,
-			kb.nama AS nama_kategori `
-
-		conditions = append(conditions, "gdb.kd_bangsal = ?")
-		args = append(args, filter.Depo)
-	} else {
-		baseFrom = `FROM databarang dtb 
-			INNER JOIN kategori_barang kb ON dtb.kode_kategori = kb.kode 
-			INNER JOIN golongan_barang gb ON dtb.kode_golongan = gb.kode 
-			INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns
-			WHERE dtb.status = '1'`
-
-		stokExpr := "0 AS stok"
-		if orderBy == "stok" {
-			stokExpr = "COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb WHERE gdb.kode_brng = dtb.kode_brng AND " + shared.InClauseDepoFarmasi("gdb.kd_bangsal") + "), 0) AS stok"
+	trimmedDepo := strings.TrimSpace(filter.Depo)
+	hasDepo := trimmedDepo != ""
+	var targetKodeDepo, targetNamaDepo string
+	if hasDepo {
+		var ok bool
+		var err error
+		targetKodeDepo, targetNamaDepo, ok, err = r.resolveTargetDepo(ctx, trimmedDepo)
+		if err != nil {
+			return nil, 0, err
 		}
-
-		selectCols = fmt.Sprintf(`SELECT 
-			dtb.kode_brng AS kode_obat,
-			dtb.nama_brng AS nama_obat,
-			dtb.letak_barang AS komposisi,
-			dtb.ralan AS harga,
-			dtb.kode_sat AS satuan,
-			%s,
-			dtb.kapasitas,
-			'' AS kode_depo,
-			'Semua Depo' AS nama_depo,
-			dtb.kdjns AS kode_jenis,
-			jn.nama AS nama_jenis,
-			dtb.kode_golongan AS kode_golongan,
-			gb.nama AS nama_golongan,
-			dtb.kode_kategori AS kode_kategori,
-			kb.nama AS nama_kategori `, stokExpr)
+		if !ok {
+			return make([]Obat, 0), 0, nil
+		}
 	}
 
-	if filter.Jenis != "" {
+	baseFrom := `FROM databarang dtb 
+		INNER JOIN kategori_barang kb ON dtb.kode_kategori = kb.kode 
+		INNER JOIN golongan_barang gb ON dtb.kode_golongan = gb.kode 
+		INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns
+		WHERE dtb.status = '1'`
+
+	var conditions []string
+	var filterArgs []any
+
+	if hasDepo {
+		conditions = append(conditions, "EXISTS (SELECT 1 FROM gudangbarang gdb WHERE gdb.kode_brng = dtb.kode_brng AND gdb.kd_bangsal = ?)")
+		filterArgs = append(filterArgs, targetKodeDepo)
+	}
+	if jenis := strings.TrimSpace(filter.Jenis); jenis != "" {
 		conditions = append(conditions, "dtb.kdjns = ?")
-		args = append(args, filter.Jenis)
+		filterArgs = append(filterArgs, jenis)
 	}
-
-	if filter.Golongan != "" {
+	if golongan := strings.TrimSpace(filter.Golongan); golongan != "" {
 		conditions = append(conditions, "dtb.kode_golongan = ?")
-		args = append(args, filter.Golongan)
+		filterArgs = append(filterArgs, golongan)
 	}
-
-	if filter.Kategori != "" {
+	if kategori := strings.TrimSpace(filter.Kategori); kategori != "" {
 		conditions = append(conditions, "dtb.kode_kategori = ?")
-		args = append(args, filter.Kategori)
+		filterArgs = append(filterArgs, kategori)
 	}
-
-	if filter.Keyword != "" {
-		keywordPattern := filter.Keyword + "%"
+	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
+		keywordPattern := keyword + "%"
 		conditions = append(conditions, "(dtb.nama_brng LIKE ? OR dtb.letak_barang LIKE ?)")
-		args = append(args, keywordPattern, keywordPattern)
+		filterArgs = append(filterArgs, keywordPattern, keywordPattern)
 	}
 
 	whereClause := ""
@@ -151,35 +166,70 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 		whereClause = " AND " + strings.Join(conditions, " AND ")
 	}
 
-	countFrom := r.buildCountFrom(filter)
-	countWhere := r.buildCountWhere(filter)
-	countQuery := "SELECT COUNT(*) " + countFrom + countWhere
-	countArgs := r.buildCountArgs(filter)
-
-	orderClause := " ORDER BY " + buildOrderClause(orderBy, sortOrder, filter.Depo != "")
-	selectQuery := selectCols + baseFrom + whereClause + orderClause + " LIMIT ? OFFSET ?"
-	dataArgs := append(args, filter.Limit, filter.Offset())
-
-	type countResult struct {
-		total int64
-		err   error
+	countQuery := "SELECT COUNT(*) " + baseFrom + whereClause
+	var total int64
+	if err := r.db.QueryRowContext(ctx, countQuery, filterArgs...).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	ch := make(chan countResult, 1)
 
-	go func() {
-		var total int64
-		err := r.db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&total)
-		ch <- countResult{total, err}
-	}()
+	offset64 := int64(page-1) * int64(limit)
+	if total == 0 || offset64 >= total {
+		return make([]Obat, 0), total, nil
+	}
+
+	stokExpr := "0 AS stok"
+	var selectPrefixArgs []any
+	if orderBy == "stok" {
+		if hasDepo {
+			stokExpr = "COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb WHERE gdb.kode_brng = dtb.kode_brng AND gdb.kd_bangsal = ?), 0) AS stok"
+			selectPrefixArgs = append(selectPrefixArgs, targetKodeDepo)
+		} else if len(r.kodeDepo) > 0 {
+			depoPlaceholders := shared.CreateInPlaceholders(len(r.kodeDepo))
+			stokExpr = fmt.Sprintf(
+				"COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal WHERE gdb.kode_brng = dtb.kode_brng AND bg.status = '1' AND gdb.kd_bangsal IN (%s)), 0) AS stok",
+				depoPlaceholders,
+			)
+			for _, kd := range r.kodeDepo {
+				selectPrefixArgs = append(selectPrefixArgs, kd)
+			}
+		}
+	}
+
+	depoCols := "'' AS kode_depo,\n\t\t\t'Semua Depo' AS nama_depo,"
+	if hasDepo {
+		depoCols = "? AS kode_depo,\n\t\t\t? AS nama_depo,"
+		selectPrefixArgs = append(selectPrefixArgs, targetKodeDepo, targetNamaDepo)
+	}
+
+	selectCols := fmt.Sprintf(`SELECT 
+			dtb.kode_brng AS kode_obat,
+			COALESCE(dtb.nama_brng, '') AS nama_obat,
+			COALESCE(dtb.letak_barang, '') AS komposisi,
+			COALESCE(dtb.ralan, 0) AS harga,
+			COALESCE(dtb.kode_sat, '') AS satuan,
+			%s,
+			dtb.kapasitas,
+			%s
+			COALESCE(dtb.kdjns, '') AS kode_jenis,
+			jn.nama AS nama_jenis,
+			COALESCE(dtb.kode_golongan, '') AS kode_golongan,
+			COALESCE(gb.nama, '') AS nama_golongan,
+			COALESCE(dtb.kode_kategori, '') AS kode_kategori,
+			COALESCE(kb.nama, '') AS nama_kategori `, stokExpr, depoCols)
+
+	orderClause := " ORDER BY " + buildOrderClause(orderBy, sortOrder, hasDepo)
+	selectQuery := selectCols + baseFrom + whereClause + orderClause + " LIMIT ? OFFSET ?"
+	dataArgs := make([]any, 0, len(selectPrefixArgs)+len(filterArgs)+2)
+	dataArgs = append(dataArgs, selectPrefixArgs...)
+	dataArgs = append(dataArgs, filterArgs...)
+	dataArgs = append(dataArgs, limit, int(offset64))
 
 	rows, err := r.db.QueryContext(ctx, selectQuery, dataArgs...)
 	if err != nil {
-		<-ch
 		return nil, 0, err
 	}
-	defer rows.Close()
 
-	listObat := make([]Obat, 0)
+	listObat := make([]Obat, 0, limit)
 	for rows.Next() {
 		var o Obat
 		if err := rows.Scan(
@@ -199,109 +249,70 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 			&o.KodeKategori,
 			&o.NamaKategori,
 		); err != nil {
-			<-ch
+			_ = rows.Close()
 			return nil, 0, err
 		}
 		listObat = append(listObat, o)
 	}
 
 	if err := rows.Err(); err != nil {
-		<-ch
+		_ = rows.Close()
+		return nil, 0, err
+	}
+	if err := rows.Close(); err != nil {
 		return nil, 0, err
 	}
 
-	cr := <-ch
-	if cr.err != nil {
-		return nil, 0, cr.err
-	}
-	if filter.Depo == "" && orderBy != "stok" && len(listObat) > 0 {
-		if err := r.hydrateStok(ctx, listObat); err != nil {
+	if orderBy != "stok" && len(listObat) > 0 {
+		if err := r.hydrateStok(ctx, listObat, targetKodeDepo); err != nil {
 			return nil, 0, err
 		}
 	}
 
-	return listObat, cr.total, nil
+	return listObat, total, nil
 }
 
-func (r *repository) buildCountFrom(filter FilterDaftarObat) string {
-	from := "FROM databarang dtb "
-
-	if filter.Depo != "" {
-		from += "INNER JOIN gudangbarang gdb ON dtb.kode_brng = gdb.kode_brng "
+func (r *repository) hydrateStok(ctx context.Context, listObat []Obat, targetKodeDepo string) error {
+	if len(listObat) == 0 {
+		return nil
 	}
-	if filter.Jenis != "" {
-		from += "INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns "
-	}
-	if filter.Golongan != "" {
-		from += "INNER JOIN golongan_barang gb ON dtb.kode_golongan = gb.kode "
-	}
-	if filter.Kategori != "" {
-		from += "INNER JOIN kategori_barang kb ON dtb.kode_kategori = kb.kode "
+	if targetKodeDepo == "" && len(r.kodeDepo) == 0 {
+		return nil
 	}
 
-	return from
-}
-
-func (r *repository) buildCountWhere(filter FilterDaftarObat) string {
-	conditions := []string{"dtb.status = '1'"}
-
-	if filter.Depo != "" {
-		conditions = append(conditions, "gdb.kd_bangsal = ?")
-	}
-	if filter.Jenis != "" {
-		conditions = append(conditions, "dtb.kdjns = ?")
-	}
-	if filter.Golongan != "" {
-		conditions = append(conditions, "dtb.kode_golongan = ?")
-	}
-	if filter.Kategori != "" {
-		conditions = append(conditions, "dtb.kode_kategori = ?")
-	}
-	if filter.Keyword != "" {
-		conditions = append(conditions, "(dtb.nama_brng LIKE ? OR dtb.letak_barang LIKE ?)")
-	}
-
-	return " WHERE " + strings.Join(conditions, " AND ")
-}
-
-func (r *repository) buildCountArgs(filter FilterDaftarObat) []any {
-	var args []any
-
-	if filter.Depo != "" {
-		args = append(args, filter.Depo)
-	}
-	if filter.Jenis != "" {
-		args = append(args, filter.Jenis)
-	}
-	if filter.Golongan != "" {
-		args = append(args, filter.Golongan)
-	}
-	if filter.Kategori != "" {
-		args = append(args, filter.Kategori)
-	}
-	if filter.Keyword != "" {
-		keywordPattern := filter.Keyword + "%"
-		args = append(args, keywordPattern, keywordPattern)
-	}
-
-	return args
-}
-
-func (r *repository) hydrateStok(ctx context.Context, listObat []Obat) error {
 	kodeList := make([]string, len(listObat))
 	for i, o := range listObat {
 		kodeList[i] = o.KodeObat
 	}
 
-	placeholders := shared.CreateInPlaceholders(len(kodeList))
-	query := fmt.Sprintf(`SELECT kode_brng, SUM(stok) AS total_stok 
-		FROM gudangbarang 
-		WHERE kode_brng IN (%s) AND %s 
-		GROUP BY kode_brng`, placeholders, shared.InClauseDepoFarmasi("kd_bangsal"))
+	kodePlaceholders := shared.CreateInPlaceholders(len(kodeList))
+	var query string
+	var args []any
 
-	args := make([]any, len(kodeList))
-	for i, k := range kodeList {
-		args[i] = k
+	if targetKodeDepo != "" {
+		query = fmt.Sprintf(`SELECT gdb.kode_brng, COALESCE(SUM(gdb.stok), 0) AS total_stok 
+			FROM gudangbarang gdb
+			WHERE gdb.kode_brng IN (%s) AND gdb.kd_bangsal = ? 
+			GROUP BY gdb.kode_brng`, kodePlaceholders)
+		args = make([]any, 0, len(kodeList)+1)
+		for _, k := range kodeList {
+			args = append(args, k)
+		}
+		args = append(args, targetKodeDepo)
+	} else {
+		depoPlaceholders := shared.CreateInPlaceholders(len(r.kodeDepo))
+		query = fmt.Sprintf(`SELECT gdb.kode_brng, COALESCE(SUM(gdb.stok), 0) AS total_stok 
+			FROM gudangbarang gdb
+			INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal
+			WHERE gdb.kode_brng IN (%s) AND bg.status = '1' AND gdb.kd_bangsal IN (%s) 
+			GROUP BY gdb.kode_brng`, kodePlaceholders, depoPlaceholders)
+		args = make([]any, 0, len(kodeList)+len(r.kodeDepo))
+		for _, k := range kodeList {
+			args = append(args, k)
+		}
+		for _, kd := range r.kodeDepo {
+			args = append(args, kd)
+		}
 	}
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
@@ -334,28 +345,42 @@ func (r *repository) hydrateStok(ctx context.Context, listObat []Obat) error {
 }
 
 func (r *repository) DetailObat(ctx context.Context, kodeObat string) (*Obat, error) {
-	query := `SELECT 
+	stokExpr := "0 AS stok"
+	detailArgs := make([]any, 0, len(r.kodeDepo)+1)
+	if len(r.kodeDepo) > 0 {
+		depoPlaceholders := shared.CreateInPlaceholders(len(r.kodeDepo))
+		stokExpr = fmt.Sprintf(
+			"COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal WHERE gdb.kode_brng = dtb.kode_brng AND bg.status = '1' AND gdb.kd_bangsal IN (%s)), 0) AS stok",
+			depoPlaceholders,
+		)
+		for _, kd := range r.kodeDepo {
+			detailArgs = append(detailArgs, kd)
+		}
+	}
+	detailArgs = append(detailArgs, kodeObat)
+
+	query := fmt.Sprintf(`SELECT 
 		dtb.kode_brng AS kode_obat,
-		dtb.nama_brng AS nama_obat,
-		dtb.letak_barang AS komposisi,
-		dtb.ralan AS harga,
-		dtb.kode_sat AS satuan,
-		COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb WHERE gdb.kode_brng = dtb.kode_brng AND ` + shared.InClauseDepoFarmasi("gdb.kd_bangsal") + `), 0) AS stok,
+		COALESCE(dtb.nama_brng, '') AS nama_obat,
+		COALESCE(dtb.letak_barang, '') AS komposisi,
+		COALESCE(dtb.ralan, 0) AS harga,
+		COALESCE(dtb.kode_sat, '') AS satuan,
+		%s,
 		dtb.kapasitas,
-		dtb.kdjns AS kode_jenis,
+		COALESCE(dtb.kdjns, '') AS kode_jenis,
 		jn.nama AS nama_jenis,
-		dtb.kode_golongan AS kode_golongan,
-		gb.nama AS nama_golongan,
-		dtb.kode_kategori AS kode_kategori,
-		kb.nama AS nama_kategori
+		COALESCE(dtb.kode_golongan, '') AS kode_golongan,
+		COALESCE(gb.nama, '') AS nama_golongan,
+		COALESCE(dtb.kode_kategori, '') AS kode_kategori,
+		COALESCE(kb.nama, '') AS nama_kategori
 	FROM databarang dtb
 	INNER JOIN kategori_barang kb ON dtb.kode_kategori = kb.kode 
 	INNER JOIN golongan_barang gb ON dtb.kode_golongan = gb.kode 
 	INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns
-	WHERE dtb.kode_brng = ? AND dtb.status = '1'`
+	WHERE dtb.kode_brng = ? AND dtb.status = '1'`, stokExpr)
 
 	var o Obat
-	err := r.db.QueryRowContext(ctx, query, kodeObat).Scan(
+	err := r.db.QueryRowContext(ctx, query, detailArgs...).Scan(
 		&o.KodeObat,
 		&o.NamaObat,
 		&o.Komposisi,
@@ -377,22 +402,34 @@ func (r *repository) DetailObat(ctx context.Context, kodeObat string) (*Obat, er
 		return nil, err
 	}
 
+	o.StokDepo = make([]StokDepo, 0)
+	if len(r.kodeDepo) == 0 {
+		return &o, nil
+	}
+
+	depoPlaceholders := shared.CreateInPlaceholders(len(r.kodeDepo))
+	stokArgs := make([]any, 0, len(r.kodeDepo)+1)
+	stokArgs = append(stokArgs, kodeObat)
+	for _, kd := range r.kodeDepo {
+		stokArgs = append(stokArgs, kd)
+	}
+
 	queryStok := fmt.Sprintf(`SELECT 
 		gdb.kd_bangsal AS kode_depo,
-		bg.nm_bangsal AS nama_depo,
-		gdb.stok
+		COALESCE(bg.nm_bangsal, '') AS nama_depo,
+		COALESCE(SUM(gdb.stok), 0) AS stok
 	FROM gudangbarang gdb
 	INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal
-	WHERE gdb.kode_brng = ? AND %s
-	ORDER BY bg.nm_bangsal DESC`, shared.InClauseDepoFarmasi("gdb.kd_bangsal"))
+	WHERE gdb.kode_brng = ? AND bg.status = '1' AND gdb.kd_bangsal IN (%s)
+	GROUP BY gdb.kd_bangsal, bg.nm_bangsal
+	ORDER BY bg.nm_bangsal DESC, gdb.kd_bangsal ASC`, depoPlaceholders)
 
-	rows, err := r.db.QueryContext(ctx, queryStok, kodeObat)
+	rows, err := r.db.QueryContext(ctx, queryStok, stokArgs...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	o.StokDepo = make([]StokDepo, 0)
 	for rows.Next() {
 		var s StokDepo
 		if err := rows.Scan(&s.KodeDepo, &s.NamaDepo, &s.Stok); err != nil {
@@ -433,7 +470,7 @@ func (r *repository) DaftarJenis(ctx context.Context) ([]JenisObat, error) {
 }
 
 func (r *repository) DaftarGolongan(ctx context.Context) ([]GolonganObat, error) {
-	query := `SELECT kode, nama FROM golongan_barang ORDER BY nama ASC`
+	query := `SELECT kode, COALESCE(nama, '') AS nama FROM golongan_barang ORDER BY nama ASC`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -457,7 +494,7 @@ func (r *repository) DaftarGolongan(ctx context.Context) ([]GolonganObat, error)
 }
 
 func (r *repository) DaftarKategori(ctx context.Context) ([]KategoriObat, error) {
-	query := `SELECT kode, nama FROM kategori_barang ORDER BY nama ASC`
+	query := `SELECT kode, COALESCE(nama, '') AS nama FROM kategori_barang ORDER BY nama ASC`
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -505,7 +542,7 @@ func (r *repository) CekKeberadaanObat(ctx context.Context, listKodeObat []strin
 		args[i] = c
 	}
 
-	query := fmt.Sprintf("SELECT kode_brng FROM databarang WHERE kode_brng IN (%s)", inPlaceholders)
+	query := fmt.Sprintf("SELECT kode_brng FROM databarang WHERE status = '1' AND kode_brng IN (%s)", inPlaceholders)
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

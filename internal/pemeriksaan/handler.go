@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/crypto"
@@ -181,6 +182,18 @@ func (h *Handler) DetailPemeriksaan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) DaftarKesadaran(w http.ResponseWriter, r *http.Request) {
+	rawStatus := strings.TrimSpace(r.URL.Query().Get("status_lanjut"))
+	if rawStatus != "" {
+		status, ok := shared.ParseStatusLanjut(rawStatus)
+		if !ok {
+			apperror.HandleError(w, apperror.NewBusinessError("Status lanjut tidak valid"))
+			return
+		}
+		daftarKesadaran := h.pemeriksaanService.DaftarKesadaranByStatus(r.Context(), status)
+		response.Success(w, "Berhasil mengambil referensi tingkat kesadaran", daftarKesadaran)
+		return
+	}
+
 	daftarKesadaran := h.pemeriksaanService.DaftarKesadaran(r.Context())
 	response.Success(w, "Berhasil mengambil referensi tingkat kesadaran", daftarKesadaran)
 }
@@ -213,7 +226,7 @@ func (h *Handler) SimpanPemeriksaan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req.Sanitize()
-	if errs := req.Validate(); errs != nil {
+	if errs := req.ValidateForStatus(status); errs != nil {
 		apperror.HandleError(w, errs)
 		return
 	}
@@ -281,7 +294,7 @@ func (h *Handler) UpdatePemeriksaan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req.Sanitize()
-	if errs := req.Validate(); errs != nil {
+	if errs := req.ValidateForStatus(status); errs != nil {
 		apperror.HandleError(w, errs)
 		return
 	}

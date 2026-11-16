@@ -278,6 +278,33 @@ func TestRawatJalanHandler_ServiceRole(t *testing.T) {
 			t.Fatalf("Expected status 401 for service accessing DetailKunjungan, got %d", rr.Code)
 		}
 	})
+
+	t.Run("Panggil antrean TIDAK boleh diakses oleh service X-API-Key (wajib login dokter)", func(t *testing.T) {
+		encKunjungan, _ := crypto.Encrypt("2026/09/03/000001", testEncKey)
+		mockSvc := &mockRawatJalanService{}
+
+		handler := rawatjalan.NewHandler(mockSvc, testEncKey)
+		mux := http.NewServeMux()
+		noOpMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+
+		jwtOnlyRejectServiceMw := func(next http.HandlerFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				ctx := context.WithValue(r.Context(), middleware.UserClaimKey, &token.Claims{
+					Role: middleware.RoleService,
+				})
+				next.ServeHTTP(w, r.WithContext(ctx))
+			}
+		}
+		handler.RegisterRoutes(mux, jwtOnlyRejectServiceMw, serviceAuthMw, noOpMw)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/rawat-jalan/"+encKunjungan+"/panggil", strings.NewReader(`{}`))
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("Expected status 401 for service role calling PanggilAntrean, got %d", rr.Code)
+		}
+	})
 }
 
 func TestRawatJalanHandler_PanggilAntrean(t *testing.T) {

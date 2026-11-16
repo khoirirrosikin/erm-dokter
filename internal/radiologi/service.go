@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"erm-dokter/internal/pkg/database"
 	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/rawatinap"
 	"erm-dokter/internal/rawatjalan"
@@ -188,11 +189,8 @@ func (s *service) UpdatePermintaanRadiologi(ctx context.Context, kodeDokter, noR
 	}
 
 	if err := s.repo.UpdatePermintaanRadiologi(ctx, noPermintaan, req, kodeTindakanList); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, apperror.NewNotFoundError(
-				"Data permintaan radiologi tidak ditemukan",
-				fmt.Sprintf("Data permintaan radiologi no_permintaan '%s' tidak ditemukan di database", noPermintaan),
-			)
+		if handledErr, ok := s.resolveMutasiPermintaanRadiologiError(ctx, noRawat, kodeDokter, noPermintaan, statusLanjut, "diubah", err); ok {
+			return nil, handledErr
 		}
 		s.log.Error("Gagal memperbarui permintaan radiologi no_permintaan '%s' untuk no_rawat '%s' (%s) oleh dokter '%s': %v", noPermintaan, noRawat, orderStatus, kodeDokter, err)
 		return nil, err
@@ -231,11 +229,8 @@ func (s *service) HapusPermintaanRadiologi(ctx context.Context, kodeDokter, noRa
 	}
 
 	if err := s.repo.HapusPermintaanRadiologi(ctx, noPermintaan); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return apperror.NewNotFoundError(
-				"Data permintaan radiologi tidak ditemukan",
-				fmt.Sprintf("Data permintaan radiologi no_permintaan '%s' tidak ditemukan di database", noPermintaan),
-			)
+		if handledErr, ok := s.resolveMutasiPermintaanRadiologiError(ctx, noRawat, kodeDokter, noPermintaan, statusLanjut, "dihapus", err); ok {
+			return handledErr
 		}
 		s.log.Error("Gagal menghapus permintaan radiologi no_permintaan '%s' untuk no_rawat '%s' oleh dokter '%s': %v", noPermintaan, noRawat, kodeDokter, err)
 		return err
@@ -243,6 +238,34 @@ func (s *service) HapusPermintaanRadiologi(ctx context.Context, kodeDokter, noRa
 
 	s.log.Info("Berhasil menghapus permintaan radiologi no_permintaan '%s' untuk no_rawat '%s' (%s) oleh dokter '%s'", noPermintaan, noRawat, orderStatus, kodeDokter)
 	return nil
+}
+
+func (s *service) resolveMutasiPermintaanRadiologiError(ctx context.Context, noRawat, kodeDokter, noPermintaan string, statusLanjut shared.StatusLanjut, action string, err error) (error, bool) {
+	if database.IsForeignKeyConstraint(err) {
+		s.log.Warn("Percobaan %s permintaan radiologi no_order %s oleh dokter %s ditolak oleh constraint FK: %v", action, noPermintaan, kodeDokter, err)
+		return apperror.NewForbiddenError(fmt.Sprintf("Permintaan radiologi sudah diproses oleh petugas, tidak dapat %s", action)), true
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		terbaru, detailErr := s.DetailPermintaanRadiologi(ctx, noPermintaan)
+		if detailErr != nil {
+			var notFound *apperror.NotFoundError
+			if errors.As(detailErr, &notFound) {
+				return detailErr, true
+			}
+			return apperror.NewNotFoundError(
+				"Data permintaan radiologi tidak ditemukan",
+				fmt.Sprintf("Data permintaan radiologi no_permintaan '%s' tidak ditemukan di database", noPermintaan),
+			), true
+		}
+		if valErr := s.validasiAksesDanStatusPermintaan(terbaru, noRawat, kodeDokter, statusLanjut, action); valErr != nil {
+			return valErr, true
+		}
+		return apperror.NewNotFoundError(
+			"Data permintaan radiologi tidak ditemukan",
+			fmt.Sprintf("Data permintaan radiologi no_permintaan '%s' tidak ditemukan di database", noPermintaan),
+		), true
+	}
+	return nil, false
 }
 
 func (s *service) validasiAksesDanStatusPermintaan(detail *DetailPermintaanRadiologi, noRawat, kodeDokter string, statusLanjut shared.StatusLanjut, action string) error {
@@ -330,6 +353,13 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 	if err != nil {
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
+	}
+	if infoRegistrasi == nil {
+		return apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
+	}
+
+	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
+		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, permintaan radiologi tidak dapat %s", aksi))
 	}
 
 	if shared.IsPenjaminTerkunciSudahBayar(infoRegistrasi.StatusBayar, infoRegistrasi.KodePenjamin, s.kodePenjaminKunciBayar) {

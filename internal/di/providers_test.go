@@ -18,6 +18,7 @@ func TestProvideRouteConfig_WiresAllHandlersCleanly(t *testing.T) {
 		EncryptionKey:               "0123456789abcdef0123456789abcdef",
 		ServiceAPIKey:               "test-service-key",
 		MaxEditRekamMedisJam:        48,
+		KodeDepoFarmasi:             []string{"DPRJ", "DPRI"},
 		URLBerkasDigital:            "http://simrs.local/webapps/berkasrawat/",
 		URLAntreanPoli:              "http://simrs.local/antrean",
 		LoginRateLimitRate:          5,

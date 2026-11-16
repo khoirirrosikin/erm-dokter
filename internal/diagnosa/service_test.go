@@ -162,6 +162,7 @@ type mockRawatJalanService struct {
 	rawatjalan.Service
 	riwayatKunjunganPasienFunc func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
 	getWaktuRegistrasiFunc     func(ctx context.Context, noRawat string) (string, string, bool, error)
+	getInfoRegistrasiFunc      func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
 	detailKunjunganFunc        func(ctx context.Context, noRawat, kdDokter string) (*rawatjalan.KunjunganRawatJalan, error)
 }
 
@@ -178,6 +179,26 @@ func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat 
 	}
 	now := time.Now()
 	return now.Format("2006-01-02"), now.Add(-1 * time.Hour).Format("15:04:05"), true, nil
+}
+
+func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+	if m.getInfoRegistrasiFunc != nil {
+		return m.getInfoRegistrasiFunc(ctx, noRawat)
+	}
+	tgl, jam, exists, err := m.GetWaktuRegistrasi(ctx, noRawat)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
+	}
+	return &rawatjalan.InfoRegistrasiPasien{
+		TanggalRegistrasi: tgl,
+		JamRegistrasi:     jam,
+		KodePenjamin:      "UMU",
+		StatusBayar:       "Belum Bayar",
+		StatusPemeriksaan: "Belum",
+	}, nil
 }
 
 func (m *mockRawatJalanService) DetailKunjungan(ctx context.Context, noRawat, kdDokter string) (*rawatjalan.KunjunganRawatJalan, error) {
@@ -1225,4 +1246,24 @@ func TestTambahDiagnosaDanProsedur_DuplicateEntry1062AndMaxPrioritas(t *testing.
 			t.Fatalf("expected BusinessError when prosedur max prioritas is 127, got %v", errPros)
 		}
 	})
+}
+
+func TestTambahDiagnosa_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-15 * time.Minute)
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFunc: func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				StatusPemeriksaan: "Batal",
+			}, nil
+		},
+	}
+	svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{})
+
+	_, err := svc.TambahDiagnosa(context.Background(), "2026/11/16/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
 }

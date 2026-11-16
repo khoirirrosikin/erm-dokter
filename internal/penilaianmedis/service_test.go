@@ -222,6 +222,7 @@ func (m *mockRepository) HapusPenilaianMedisRanapKandungan(ctx context.Context, 
 type mockRawatJalanService struct {
 	rawatjalan.Service
 	tglReg, jamReg string
+	stts           string
 	exists         bool
 	err            error
 }
@@ -239,7 +240,21 @@ func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat 
 	return m.tglReg, m.jamReg, m.exists, m.err
 }
 func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
-	return nil, nil
+	if m.err != nil {
+		return nil, m.err
+	}
+	if !m.exists {
+		return nil, nil
+	}
+	stts := m.stts
+	if stts == "" {
+		stts = "Belum"
+	}
+	return &rawatjalan.InfoRegistrasiPasien{
+		TanggalRegistrasi: m.tglReg,
+		JamRegistrasi:     m.jamReg,
+		StatusPemeriksaan: stts,
+	}, nil
 }
 func (m *mockRawatJalanService) DaftarStatusPemeriksaan(ctx context.Context) []rawatjalan.OpsiReferensi {
 	return nil
@@ -2390,4 +2405,25 @@ func TestService_SimpanPenilaianMedis_DuplicateEntry1062ReturnsBusinessError(t *
 		DataPenilaianMedisRanapKandungan: DataPenilaianMedisRanapKandungan{TanggalPenilaian: inputTime, KeluhanUtama: "Mules", Diagnosis: "G2P1A0", TataLaksana: "Observasi"},
 	})
 	assertBiz("RanapKandungan", err)
+}
+
+func TestSimpanPenilaianMedis_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-15 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	rj := &mockRawatJalanService{
+		tglReg: now.Format("2006-01-02"),
+		jamReg: now.Format("15:04:05"),
+		stts:   "Batal",
+		exists: true,
+	}
+	svc := NewService(&mockRepository{}, rj, &mockRawatInapService{}, 48, logger.New())
+
+	_, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, SimpanPenilaianMedisRalanRequest{
+		NoRawat:                 noRawat,
+		DataPenilaianMedisRalan: DataPenilaianMedisRalan{TanggalPenilaian: now.Add(5 * time.Minute).Format("2006-01-02 15:04:05"), KeluhanUtama: "Demam", Diagnosis: "Febris", TataLaksana: "PCT"},
+	})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
 }

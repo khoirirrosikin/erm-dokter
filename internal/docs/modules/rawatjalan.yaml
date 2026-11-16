@@ -283,10 +283,9 @@ paths:
         post:
             tags: [Rawat Jalan]
             summary: Panggil Antrean Pasien ke Display
-            description: Mengirim instruksi panggilan pasien ke server display antrean poli berdasarkan encrypted ID kunjungan.
+            description: Mengirim instruksi panggilan pasien ke server display antrean poli berdasarkan encrypted ID kunjungan. Hanya dokter pemeriksa (dokter poli asal atau dokter rujukan internal) yang berwenang memanggil antrean pada kunjungan aktif yang belum melewati batas jam registrasi dan bukan jadwal masa depan.
             security:
                 - BearerAuth: []
-                - ApiKeyAuth: []
             parameters:
                 - name: id_kunjungan
                   in: path
@@ -303,7 +302,7 @@ paths:
                             properties:
                                 kd_poli:
                                     type: string
-                                    description: Kode poli tujuan (opsional, jika tidak diisi akan diambil otomatis dari kunjungan)
+                                    description: Kode poli tujuan (opsional, sistem otomatis menentukan kode poli dari database sesuai peran dokter login pada kunjungan atau rujukan internal)
                                     example: "U0001"
             responses:
                 "200":
@@ -322,9 +321,13 @@ paths:
                                     data:
                                         $ref: "#/components/schemas/HasilPanggilAntrean"
                 "400":
-                    description: ID kunjungan atau data tidak valid
+                    description: ID kunjungan tidak valid, status kunjungan Batal, atau jadwal registrasi masa depan
                 "401":
                     description: Tidak terautentikasi
+                "403":
+                    description: Dokter tidak berwenang memanggil antrean kunjungan ini atau melewati batas waktu registrasi
+                "404":
+                    description: Data kunjungan pasien tidak ditemukan
 components:
     schemas:
         KunjunganRawatJalan:

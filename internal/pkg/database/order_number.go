@@ -71,6 +71,19 @@ func IsRetryableOrderError(err error) bool {
 	return IsDuplicateEntry(err) || IsDeadlockOrLockTimeout(err)
 }
 
+func IsForeignKeyConstraint(err error) bool {
+	if err == nil {
+		return false
+	}
+	var mysqlErr *mysqlDriver.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1451
+	}
+	errStr := strings.ToLower(err.Error())
+	return strings.Contains(errStr, "1451") ||
+		strings.Contains(errStr, "cannot delete or update a parent row")
+}
+
 func GenerateDailyOrderNumber(
 	ctx context.Context,
 	tx *sql.Tx,

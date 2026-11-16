@@ -231,3 +231,69 @@ func TestSimpanPermintaanRadiologi_RetryDeadlockAndDuplicate_CleanRollbackAndStm
 	})
 }
 
+type radZeroAffectedDriver struct {
+	queries   []string
+	rollbacks atomic.Int32
+}
+
+func (d *radZeroAffectedDriver) Connect(context.Context) (driver.Conn, error) {
+	return &radZeroAffectedConn{drv: d}, nil
+}
+func (d *radZeroAffectedDriver) Driver() driver.Driver { return nil }
+
+type radZeroAffectedConn struct {
+	drv *radZeroAffectedDriver
+}
+
+func (c *radZeroAffectedConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unexpected Prepare after failed header guard")
+}
+func (c *radZeroAffectedConn) Close() error { return nil }
+func (c *radZeroAffectedConn) Begin() (driver.Tx, error) {
+	return &radZeroAffectedTx{drv: c.drv}, nil
+}
+func (c *radZeroAffectedConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.drv.queries = append(c.drv.queries, query)
+	return driver.RowsAffected(0), nil
+}
+
+type radZeroAffectedTx struct {
+	drv *radZeroAffectedDriver
+}
+
+func (t *radZeroAffectedTx) Commit() error { return nil }
+func (t *radZeroAffectedTx) Rollback() error {
+	t.drv.rollbacks.Add(1)
+	return nil
+}
+
+func TestRepository_UpdateAndHapusPermintaanRadiologi_AtomicUnlockedGuard(t *testing.T) {
+	drv := &radZeroAffectedDriver{}
+	db := sql.OpenDB(drv)
+	defer db.Close()
+	repo := NewRepository(db)
+
+	err := repo.UpdatePermintaanRadiologi(context.Background(), "RAD202611160001", SimpanPermintaanRadiologiRequest{
+		TanggalPermintaan: "2026-11-16",
+		JamPermintaan:     "10:00:00",
+		DiagnosaKlinis:    "Batuk",
+	}, []string{"RAD01"})
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows when cashier paid concurrently, got %v", err)
+	}
+	if len(drv.queries) != 1 || drv.rollbacks.Load() != 1 {
+		t.Fatalf("expected abort before child DELETE, got queries=%d rollbacks=%d", len(drv.queries), drv.rollbacks.Load())
+	}
+	if !strings.Contains(drv.queries[0], "NOT EXISTS") || !strings.Contains(drv.queries[0], "stts_bayar = 'Sudah'") || strings.Contains(strings.ToUpper(drv.queries[0]), "FOR UPDATE") {
+		t.Fatalf("expected atomic stts_bayar/sampel guard without FOR UPDATE, got: %s", drv.queries[0])
+	}
+
+	err = repo.HapusPermintaanRadiologi(context.Background(), "RAD202611160001")
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows on guarded HapusPermintaanRadiologi, got %v", err)
+	}
+	if len(drv.queries) != 2 || !strings.HasPrefix(drv.queries[1], "DELETE FROM permintaan_radiologi WHERE noorder = ? AND ") {
+		t.Fatalf("expected single guarded DELETE FROM permintaan_radiologi, got: %v", drv.queries)
+	}
+}
+

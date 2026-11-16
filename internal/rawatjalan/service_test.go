@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/rawatjalan"
@@ -19,8 +20,9 @@ type mockRepository struct {
 	daftarAntreanFunc          func(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, int, error)
 	detailKunjunganFunc        func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.KunjunganRawatJalan, error)
 	riwayatKunjunganPasienFunc func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
-	getInfoRegistrasiFunc      func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
-	getKodePoliByNoRawatFunc   func(ctx context.Context, noRawat string, kodeDokter string) (string, error)
+	getInfoRegistrasiFunc       func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
+	getInfoPanggilAntreanFunc   func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error)
+	getKodePoliByNoRawatFunc    func(ctx context.Context, noRawat string, kodeDokter string) (string, error)
 	cekAksesKunjunganFunc      func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
 	updateStatusPemeriksaanFunc func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error
 }
@@ -59,6 +61,20 @@ func (m *mockRepository) GetInfoRegistrasi(ctx context.Context, noRawat string) 
 		JamRegistrasi:     "00:00:00",
 		KodePenjamin:      "UMU",
 		StatusBayar:       "Belum Bayar",
+	}, nil
+}
+
+func (m *mockRepository) GetInfoPanggilAntrean(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+	if m.getInfoPanggilAntreanFunc != nil {
+		return m.getInfoPanggilAntreanFunc(ctx, noRawat, kodeDokter)
+	}
+	now := time.Now().Add(-15 * time.Minute)
+	return &rawatjalan.InfoPanggilAntrean{
+		TanggalRegistrasi: now.Format("2006-01-02"),
+		JamRegistrasi:     now.Format("15:04:05"),
+		StatusPemeriksaan: "Belum",
+		KodeDokterAsal:    kodeDokter,
+		KodePoliAsal:      "U0001",
 	}, nil
 }
 
@@ -378,19 +394,148 @@ func TestPanggilAntrean(t *testing.T) {
 	})
 
 	t.Run("Gagal Mengambil Kode Poli dari DB", func(t *testing.T) {
+		now := time.Now().Add(-10 * time.Minute)
 		repo := &mockRepository{
-			getKodePoliByNoRawatFunc: func(ctx context.Context, noRawat string, kodeDokter string) (string, error) {
-				return "", nil
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					StatusPemeriksaan: "Belum",
+					KodeDokterAsal:    kodeDokter,
+					KodePoliAsal:      "",
+				}, nil
 			},
 		}
 		svc := rawatjalan.NewService(repo, log, "http://example.com/api.php")
 
-		_, err := svc.PanggilAntrean(ctx, "2026/09/04/000001", "", "D001")
+		_, err := svc.PanggilAntrean(ctx, "2026/09/04/000001", "SPOOF_POLI", "D001")
 		if err == nil {
 			t.Fatal("diharapkan error ketika kd_poli tidak ditemukan di DB")
 		}
 		if !strings.Contains(err.Error(), "Kode poli tidak ditemukan") {
 			t.Errorf("pesan error tidak sesuai: %v", err)
+		}
+	})
+
+	t.Run("Menolak Dokter yang Tidak Berwenang (403)", func(t *testing.T) {
+		now := time.Now().Add(-10 * time.Minute)
+		repo := &mockRepository{
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					StatusPemeriksaan: "Belum",
+					KodeDokterAsal:    "D001",
+					KodePoliAsal:      "U0001",
+				}, nil
+			},
+		}
+		svc := rawatjalan.NewService(repo, log, "http://example.com/api.php")
+
+		_, err := svc.PanggilAntrean(ctx, "2026/09/04/000001", "U0001", "D999")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Menolak Kunjungan Berstatus Batal (400)", func(t *testing.T) {
+		now := time.Now().Add(-10 * time.Minute)
+		repo := &mockRepository{
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					StatusPemeriksaan: "Batal",
+					KodeDokterAsal:    "D001",
+					KodePoliAsal:      "U0001",
+				}, nil
+			},
+		}
+		svc := rawatjalan.NewService(repo, log, "http://example.com/api.php")
+
+		_, err := svc.PanggilAntrean(ctx, "2026/09/04/000001", "", "D001")
+		var bizErr *apperror.BusinessError
+		if !errors.As(err, &bizErr) {
+			t.Fatalf("expected *apperror.BusinessError for Batal visit, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Menolak Jadwal Masa Depan tgl_registrasi > hari ini (400)", func(t *testing.T) {
+		tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+		repo := &mockRepository{
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: tomorrow,
+					JamRegistrasi:     "08:00:00",
+					StatusPemeriksaan: "Belum",
+					KodeDokterAsal:    "D001",
+					KodePoliAsal:      "U0001",
+				}, nil
+			},
+		}
+		svc := rawatjalan.NewService(repo, log, "http://example.com/api.php")
+
+		_, err := svc.PanggilAntrean(ctx, "2026/09/05/000001", "", "D001")
+		var bizErr *apperror.BusinessError
+		if !errors.As(err, &bizErr) {
+			t.Fatalf("expected *apperror.BusinessError for future booking, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Menolak Kunjungan Lampau Melewati MAX_EDIT_REKAM_MEDIS_JAM (403)", func(t *testing.T) {
+		expired := time.Now().Add(-49 * time.Hour)
+		repo := &mockRepository{
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: expired.Format("2006-01-02"),
+					JamRegistrasi:     expired.Format("15:04:05"),
+					StatusPemeriksaan: "Belum",
+					KodeDokterAsal:    "D001",
+					KodePoliAsal:      "U0001",
+				}, nil
+			},
+		}
+		svc := rawatjalan.NewServiceWithMaxEditJam(repo, log, 48, "http://example.com/api.php")
+
+		_, err := svc.PanggilAntrean(ctx, "2026/09/01/000001", "", "D001")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError when exceeding maxEditJam, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Opsi B & Lintas Tengah Malam IGD: Dokter Rujukan Selalu Memakai Poli Rujukan dari DB dan Mengabaikan Spoofing Body", func(t *testing.T) {
+		var receivedKdPoli string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = r.ParseForm()
+			receivedKdPoli = r.FormValue("kd_poli")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		overnight := time.Now().Add(-6 * time.Hour)
+		repo := &mockRepository{
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: overnight.Format("2006-01-02"),
+					JamRegistrasi:     overnight.Format("15:04:05"),
+					StatusPemeriksaan: "Belum",
+					KodeDokterAsal:    "D001",
+					KodePoliAsal:      "IGDK",
+					KodeDokterRujukan: "D002",
+					KodePoliRujukan:   "U0005",
+				}, nil
+			},
+		}
+		svc := rawatjalan.NewServiceWithMaxEditJam(repo, log, 48, server.URL)
+
+		hasil, err := svc.PanggilAntrean(ctx, "2026/11/15/000099", "POLI_PALSU", "D002")
+		if err != nil {
+			t.Fatalf("unexpected error for referral doctor within 48h window: %v", err)
+		}
+		if hasil.KodePoli != "U0005" || receivedKdPoli != "U0005" {
+			t.Fatalf("expected referral poli U0005 ignoring spoofed body, got hasil=%q received=%q", hasil.KodePoli, receivedKdPoli)
 		}
 	})
 

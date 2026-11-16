@@ -247,3 +247,36 @@ func TestObatService_CekKeberadaanObat(t *testing.T) {
 		t.Errorf("unexpected cek keberadaan data: %+v", data)
 	}
 }
+
+func TestFilterDaftarObat_SanitizeTrimsWhitespaceAndValidatesRunes(t *testing.T) {
+	f := FilterDaftarObat{
+		Depo:     " DPRJ ",
+		Jenis:    " J01 ",
+		Golongan: " G01 ",
+		Kategori: " K01 ",
+		Keyword:  "  paracetamol  ",
+	}
+	f.Sanitize()
+
+	if f.Depo != "DPRJ" || f.Jenis != "J01" || f.Golongan != "G01" || f.Kategori != "K01" || f.Keyword != "paracetamol" {
+		t.Fatalf("expected all filter fields trimmed in Sanitize(), got %+v", f)
+	}
+	if errs := f.Validate(); errs != nil {
+		t.Fatalf("expected valid filter after Sanitize(), got %v", errs)
+	}
+
+	blankKeyword := FilterDaftarObat{Keyword: "   "}
+	blankKeyword.Sanitize()
+	if blankKeyword.Keyword != "" {
+		t.Fatalf("expected spaces-only keyword to sanitize to empty string, got %q", blankKeyword.Keyword)
+	}
+	if errs := blankKeyword.Validate(); errs != nil {
+		t.Fatalf("expected empty sanitized keyword to pass Validate(), got %v", errs)
+	}
+
+	shortUTF8 := FilterDaftarObat{Keyword: "éé"}
+	shortUTF8.Sanitize()
+	if errs := shortUTF8.Validate(); errs == nil || errs["keyword"] == "" {
+		t.Fatalf("expected 2-rune UTF-8 keyword to fail min-3-char validation, got %v", errs)
+	}
+}

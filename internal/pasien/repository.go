@@ -32,14 +32,14 @@ func NewRepository(db *sql.DB) Repository {
 const selectPasien = `
 	SELECT 
 		no_rkm_medis,
-		nm_pasien,
-		no_ktp,
-		no_peserta,
-		jk,
-		DATE_FORMAT(tgl_lahir, '%Y-%m-%d') AS tgl_lahir,
-		tmp_lahir,
-		alamat,
-		no_tlp
+		COALESCE(nm_pasien, '') AS nm_pasien,
+		COALESCE(no_ktp, '') AS no_ktp,
+		COALESCE(no_peserta, '') AS no_peserta,
+		COALESCE(jk, '') AS jk,
+		COALESCE(DATE_FORMAT(tgl_lahir, '%Y-%m-%d'), '') AS tgl_lahir,
+		COALESCE(tmp_lahir, '') AS tmp_lahir,
+		COALESCE(alamat, '') AS alamat,
+		COALESCE(no_tlp, '') AS no_tlp
 	FROM pasien
 `
 
@@ -136,7 +136,7 @@ func (r *repository) CariPasien(ctx context.Context, kataKunci string, limit int
 }
 
 func (r *repository) GetNoRMByNoRawat(ctx context.Context, noRawat string) (string, error) {
-	query := "SELECT no_rkm_medis FROM reg_periksa WHERE no_rawat = ? LIMIT 1"
+	query := "SELECT COALESCE(no_rkm_medis, '') FROM reg_periksa WHERE no_rawat = ? LIMIT 1"
 	var noRM string
 	err := r.db.QueryRowContext(ctx, query, noRawat).Scan(&noRM)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -151,20 +151,20 @@ func (r *repository) GetNoRMByNoRawat(ctx context.Context, noRawat string) (stri
 const selectRiwayatKunjungan = `
 	SELECT 
 		rp.no_rawat,
-		rp.no_reg AS no_registrasi,
-		DATE_FORMAT(rp.tgl_registrasi, '%Y-%m-%d') AS tanggal_registrasi,
-		rp.jam_reg AS jam_registrasi,
-		rp.no_rkm_medis,
+		COALESCE(rp.no_reg, '') AS no_registrasi,
+		COALESCE(DATE_FORMAT(rp.tgl_registrasi, '%Y-%m-%d'), '') AS tanggal_registrasi,
+		COALESCE(rp.jam_reg, '') AS jam_registrasi,
+		COALESCE(rp.no_rkm_medis, '') AS no_rkm_medis,
 		COALESCE(p.nm_pasien, '') AS nama_pasien,
 		rp.status_lanjut,
 		rp.status_bayar,
 		rp.kd_pj AS kode_penjamin,
 		COALESCE(pj.png_jawab, '') AS nama_penjamin,
-		rp.kd_dokter AS kode_dokter,
+		COALESCE(rp.kd_dokter, '') AS kode_dokter,
 		COALESCE(d.nm_dokter, '') AS nama_dokter,
 		COALESCE(pol.kd_poli, '') AS kode_poli,
 		COALESCE(pol.nm_poli, '') AS nama_poli,
-		rp.stts AS status_periksa,
+		COALESCE(rp.stts, '') AS status_periksa,
 		COALESCE((
 			SELECT GROUP_CONCAT(d_dpjp.nm_dokter ORDER BY d_dpjp.nm_dokter SEPARATOR ';;;')
 			FROM dpjp_ranap dr
@@ -366,7 +366,7 @@ func (r *repository) getRiwayatRujukanInternalByNoRawats(ctx context.Context, no
 	query := fmt.Sprintf(`
 		SELECT 
 			rip.no_rawat,
-			rip.kd_poli,
+			COALESCE(rip.kd_poli, '') AS kd_poli,
 			COALESCE(p.nm_poli, '') AS nama_poli,
 			rip.kd_dokter,
 			COALESCE(d.nm_dokter, '') AS nama_dokter
@@ -433,7 +433,7 @@ func (r *repository) getRiwayatKamarInapByNoRawats(ctx context.Context, noRawats
 			COALESCE(DATE_FORMAT(ki.tgl_keluar, '%%Y-%%m-%%d'), '') AS tanggal_keluar,
 			COALESCE(ki.jam_keluar, '') AS jam_keluar,
 			COALESCE(ki.stts_pulang, '') AS status_pulang,
-			COALESCE(ki.lama, 0) AS lama_inap,
+			CAST(ROUND(COALESCE(ki.lama, 0)) AS SIGNED) AS lama_inap,
 			COALESCE(ki.diagnosa_awal, '') AS diagnosa_awal,
 			COALESCE(ki.diagnosa_akhir, '') AS diagnosa_akhir
 		FROM kamar_inap ki

@@ -2,6 +2,7 @@ package resumepasien
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -67,14 +68,24 @@ func (s *service) validasiKepemilikanDokter(kodeDokterPembuat, namaDokterPembuat
 }
 
 func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, aksi string) error {
-	tanggalRegistrasiStr, jamRegistrasiStr, exists, err := s.rawatJalanService.GetWaktuRegistrasi(ctx, noRawat)
+	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return err
+		}
 		s.log.Error("Gagal mengambil waktu registrasi no_rawat %s: %v", noRawat, err)
 		return err
 	}
-	if !exists {
+	if infoRegistrasi == nil {
 		return apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
 	}
+	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
+		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, resume pasien tidak dapat %s", aksi))
+	}
+
+	tanggalRegistrasiStr := infoRegistrasi.TanggalRegistrasi
+	jamRegistrasiStr := infoRegistrasi.JamRegistrasi
 
 	isAktifRanap, hasRecordKamar, err := s.rawatInapService.CekStatusKamarInap(ctx, noRawat)
 	if err != nil {

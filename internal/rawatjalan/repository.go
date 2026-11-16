@@ -20,6 +20,7 @@ type Repository interface {
 	RiwayatKunjunganPasien(ctx context.Context, noRM string) ([]KunjunganRawatJalan, error)
 	GetWaktuRegistrasi(ctx context.Context, noRawat string) (tanggal string, jam string, exists bool, err error)
 	GetInfoRegistrasi(ctx context.Context, noRawat string) (*InfoRegistrasiPasien, error)
+	GetInfoPanggilAntrean(ctx context.Context, noRawat string, kodeDokter string) (*InfoPanggilAntrean, error)
 	GetKodePoliByNoRawat(ctx context.Context, noRawat string, kodeDokter string) (string, error)
 	CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (exists bool, authorized bool, err error)
 	UpdateStatusPemeriksaan(ctx context.Context, noRawat string, status StatusPemeriksaan) error
@@ -40,25 +41,25 @@ const globalNoRawatWindowMonths = 3
 const colsKunjunganBukanRujukan = `
 	SELECT 
 		r.no_rawat,
-		r.no_reg AS no_registrasi,
-		DATE_FORMAT(r.tgl_registrasi, '%Y-%m-%d') AS tanggal_registrasi,
-		r.jam_reg AS jam_registrasi,
-		r.no_rkm_medis AS no_rekam_medis,
-		p.nm_pasien AS nama_pasien,
-		p.jk AS jenis_kelamin,
-		DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d') AS tanggal_lahir,
-		r.almt_pj AS alamat,
-		r.kd_poli AS kode_poli_asal,
-		pol.nm_poli AS nama_poli_asal,
-		r.kd_dokter AS kode_dokter_asal,
-		d.nm_dokter AS nama_dokter_asal,
+		COALESCE(r.no_reg, '') AS no_registrasi,
+		COALESCE(DATE_FORMAT(r.tgl_registrasi, '%Y-%m-%d'), '') AS tanggal_registrasi,
+		COALESCE(r.jam_reg, '') AS jam_registrasi,
+		COALESCE(r.no_rkm_medis, '') AS no_rekam_medis,
+		COALESCE(p.nm_pasien, '') AS nama_pasien,
+		COALESCE(p.jk, '') AS jenis_kelamin,
+		COALESCE(DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d'), '') AS tanggal_lahir,
+		COALESCE(r.almt_pj, '') AS alamat,
+		COALESCE(r.kd_poli, '') AS kode_poli_asal,
+		COALESCE(pol.nm_poli, '') AS nama_poli_asal,
+		COALESCE(r.kd_dokter, '') AS kode_dokter_asal,
+		COALESCE(d.nm_dokter, '') AS nama_dokter_asal,
 		'' AS kode_poli_rujukan,
 		'' AS nama_poli_rujukan,
 		'' AS kode_dokter_rujukan,
 		'' AS nama_dokter_rujukan,
 		r.kd_pj AS kode_penjamin,
 		pj.png_jawab AS nama_penjamin,
-		r.stts AS status_pemeriksaan,
+		COALESCE(r.stts, '') AS status_pemeriksaan,
 		r.status_lanjut,
 		r.status_bayar,
 		'Bukan Rujukan' AS jenis_antrean,
@@ -82,25 +83,25 @@ const selectKunjunganBukanRujukan = colsKunjunganBukanRujukan + `
 const colsKunjunganRujukan = `
 	SELECT 
 		r.no_rawat,
-		r.no_reg AS no_registrasi,
-		DATE_FORMAT(r.tgl_registrasi, '%Y-%m-%d') AS tanggal_registrasi,
-		r.jam_reg AS jam_registrasi,
-		r.no_rkm_medis AS no_rekam_medis,
-		p.nm_pasien AS nama_pasien,
-		p.jk AS jenis_kelamin,
-		DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d') AS tanggal_lahir,
-		r.almt_pj AS alamat,
-		r.kd_poli AS kode_poli_asal,
-		pol.nm_poli AS nama_poli_asal,
-		r.kd_dokter AS kode_dokter_asal,
-		d.nm_dokter AS nama_dokter_asal,
-		rip.kd_poli AS kode_poli_rujukan,
-		pol_rip.nm_poli AS nama_poli_rujukan,
+		COALESCE(r.no_reg, '') AS no_registrasi,
+		COALESCE(DATE_FORMAT(r.tgl_registrasi, '%Y-%m-%d'), '') AS tanggal_registrasi,
+		COALESCE(r.jam_reg, '') AS jam_registrasi,
+		COALESCE(r.no_rkm_medis, '') AS no_rekam_medis,
+		COALESCE(p.nm_pasien, '') AS nama_pasien,
+		COALESCE(p.jk, '') AS jenis_kelamin,
+		COALESCE(DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d'), '') AS tanggal_lahir,
+		COALESCE(r.almt_pj, '') AS alamat,
+		COALESCE(r.kd_poli, '') AS kode_poli_asal,
+		COALESCE(pol.nm_poli, '') AS nama_poli_asal,
+		COALESCE(r.kd_dokter, '') AS kode_dokter_asal,
+		COALESCE(d.nm_dokter, '') AS nama_dokter_asal,
+		COALESCE(rip.kd_poli, '') AS kode_poli_rujukan,
+		COALESCE(pol_rip.nm_poli, '') AS nama_poli_rujukan,
 		rip.kd_dokter AS kode_dokter_rujukan,
-		d_rip.nm_dokter AS nama_dokter_rujukan,
+		COALESCE(d_rip.nm_dokter, '') AS nama_dokter_rujukan,
 		r.kd_pj AS kode_penjamin,
 		pj.png_jawab AS nama_penjamin,
-		r.stts AS status_pemeriksaan,
+		COALESCE(r.stts, '') AS status_pemeriksaan,
 		r.status_lanjut,
 		r.status_bayar,
 		'Rujukan' AS jenis_antrean,
@@ -628,8 +629,8 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 func (r *repository) DetailKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*KunjunganRawatJalan, error) {
 	cleanDokter := strings.TrimSpace(kodeDokter)
 
-	where1 := " WHERE r.stts <> 'Batal' AND r.no_rawat = ?"
-	where2 := " WHERE r.stts <> 'Batal' AND rip.no_rawat = ?"
+	where1 := " WHERE r.no_rawat = ?"
+	where2 := " WHERE rip.no_rawat = ?"
 	args := make([]any, 0, 4)
 	args = append(args, noRawat)
 	if cleanDokter != "" {
@@ -696,8 +697,8 @@ func (r *repository) RiwayatKunjunganPasien(ctx context.Context, noRekamMedis st
 func (r *repository) GetWaktuRegistrasi(ctx context.Context, noRawat string) (string, string, bool, error) {
 	query := `
 		SELECT 
-			DATE_FORMAT(tgl_registrasi, '%Y-%m-%d') AS tgl_registrasi,
-			jam_reg
+			COALESCE(DATE_FORMAT(tgl_registrasi, '%Y-%m-%d'), '') AS tgl_registrasi,
+			COALESCE(jam_reg, '') AS jam_reg
 		FROM reg_periksa
 		WHERE no_rawat = ?
 	`
@@ -744,17 +745,51 @@ func (r *repository) GetInfoRegistrasi(ctx context.Context, noRawat string) (*In
 	return &info, nil
 }
 
+func (r *repository) GetInfoPanggilAntrean(ctx context.Context, noRawat string, kodeDokter string) (*InfoPanggilAntrean, error) {
+	query := `
+		SELECT 
+			COALESCE(DATE_FORMAT(r.tgl_registrasi, '%Y-%m-%d'), '') AS tgl_registrasi,
+			COALESCE(r.jam_reg, '') AS jam_reg,
+			COALESCE(r.stts, '') AS stts,
+			COALESCE(r.kd_dokter, '') AS kd_dokter_asal,
+			COALESCE(r.kd_poli, '') AS kd_poli_asal,
+			COALESCE(rip.kd_dokter, '') AS kd_dokter_rujukan,
+			COALESCE(rip.kd_poli, '') AS kd_poli_rujukan
+		FROM reg_periksa r
+		LEFT JOIN rujukan_internal_poli rip ON rip.no_rawat = r.no_rawat AND rip.kd_dokter = ?
+		WHERE r.no_rawat = ?
+		LIMIT 1
+	`
+	var info InfoPanggilAntrean
+	err := r.db.QueryRowContext(ctx, query, strings.TrimSpace(kodeDokter), noRawat).Scan(
+		&info.TanggalRegistrasi,
+		&info.JamRegistrasi,
+		&info.StatusPemeriksaan,
+		&info.KodeDokterAsal,
+		&info.KodePoliAsal,
+		&info.KodeDokterRujukan,
+		&info.KodePoliRujukan,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gagal query info panggil antrean: %w", err)
+	}
+	return &info, nil
+}
+
 func (r *repository) GetKodePoliByNoRawat(ctx context.Context, noRawat string, kodeDokter string) (string, error) {
 	if strings.TrimSpace(kodeDokter) != "" {
 		var kdPoliRujukan string
-		err := r.db.QueryRowContext(ctx, "SELECT kd_poli FROM rujukan_internal_poli WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1", noRawat, kodeDokter).Scan(&kdPoliRujukan)
+		err := r.db.QueryRowContext(ctx, "SELECT COALESCE(kd_poli, '') FROM rujukan_internal_poli WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1", noRawat, kodeDokter).Scan(&kdPoliRujukan)
 		if err == nil && strings.TrimSpace(kdPoliRujukan) != "" {
 			return strings.TrimSpace(kdPoliRujukan), nil
 		}
 	}
 
 	var kdPoli string
-	err := r.db.QueryRowContext(ctx, "SELECT kd_poli FROM reg_periksa WHERE no_rawat = ? LIMIT 1", noRawat).Scan(&kdPoli)
+	err := r.db.QueryRowContext(ctx, "SELECT COALESCE(kd_poli, '') FROM reg_periksa WHERE no_rawat = ? LIMIT 1", noRawat).Scan(&kdPoli)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -766,7 +801,7 @@ func (r *repository) GetKodePoliByNoRawat(ctx context.Context, noRawat string, k
 
 func (r *repository) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
 	var kdDokter string
-	err := r.db.QueryRowContext(ctx, "SELECT kd_dokter FROM reg_periksa WHERE no_rawat = ? LIMIT 1", noRawat).Scan(&kdDokter)
+	err := r.db.QueryRowContext(ctx, "SELECT COALESCE(kd_dokter, '') FROM reg_periksa WHERE no_rawat = ? LIMIT 1", noRawat).Scan(&kdDokter)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}

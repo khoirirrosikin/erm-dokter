@@ -2495,3 +2495,100 @@ func TestService_SimpanPermintaanLab_DuplicateKodeValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestSimpanPermintaanLab_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	svc := laboratorium.NewService(&mockRepository{}, &mockBerkasService{}, &mockRawatJalanService{
+		getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+				StatusPemeriksaan: "Batal",
+			}, nil
+		},
+	}, &mockRawatInapService{}, &mockTindakanService{}, 48, testURLBerkas, nil, nil, nil, logger.New(), "BPJ")
+
+	_, err := svc.SimpanPermintaanLabPK(context.Background(), "DR01", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPKRequest{
+		PermintaanLabHeaderRequest: laboratorium.PermintaanLabHeaderRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: now.Format("2006-01-02"),
+			JamPermintaan:     now.Add(2 * time.Minute).Format("15:04:05"),
+			DiagnosaKlinis:    "Febris",
+		},
+		Pemeriksaan: []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "LAB01"}},
+	})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
+}
+
+func TestUpdateAndHapusPermintaanLab_ConcurrentCashierAndSampleRaceReturnsForbidden(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFn: func(ctx context.Context, _ string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+				StatusPemeriksaan: "Belum",
+			}, nil
+		},
+	}
+	tindakanSvc := &mockTindakanService{
+		cekKeberadaanTindakanLabFn: func(ctx context.Context, _ shared.KategoriLab, _ []string) (map[string]bool, error) {
+			return map[string]bool{"LAB01": true}, nil
+		},
+	}
+
+	pkDetailCalls := 0
+	repo := &mockRepository{
+		detailPermintaanLabPKFn: func(ctx context.Context, noPermintaan string) (*laboratorium.DetailPermintaanLabPK, error) {
+			pkDetailCalls++
+			bayar := "Belum"
+			if pkDetailCalls > 1 {
+				bayar = "Sudah"
+			}
+			return &laboratorium.DetailPermintaanLabPK{
+				PermintaanLabPK: laboratorium.PermintaanLabPK{
+					PermintaanLabHeader: laboratorium.PermintaanLabHeader{
+						NoPermintaan:      noPermintaan,
+						NoRawat:           noRawat,
+						KodeDokterPerujuk: "DR01",
+						Status:            "ralan",
+						TanggalSampel:     "0000-00-00",
+						JamSampel:         "00:00:00",
+						TanggalHasil:      "0000-00-00",
+						JamHasil:          "00:00:00",
+					},
+				},
+				Pemeriksaan: []laboratorium.PemeriksaanLabPKItem{
+					{KodeTindakan: "LAB01", NamaTindakan: "Darah Lengkap", StatusBayar: bayar},
+				},
+			}, nil
+		},
+		updatePermintaanLabPKFn: func(ctx context.Context, _ string, _ laboratorium.SimpanPermintaanLabPKRequest, _ []string, _ map[string][]int) error {
+			return sql.ErrNoRows
+		},
+	}
+
+	svc := laboratorium.NewService(repo, &mockBerkasService{}, rj, &mockRawatInapService{}, tindakanSvc, 48, testURLBerkas, nil, nil, nil, logger.New(), "BPJ")
+	_, err := svc.UpdatePermintaanLabPK(context.Background(), "DR01", noRawat, "PK202611160001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPKRequest{
+		PermintaanLabHeaderRequest: laboratorium.PermintaanLabHeaderRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: now.Format("2006-01-02"),
+			JamPermintaan:     now.Add(2 * time.Minute).Format("15:04:05"),
+			DiagnosaKlinis:    "Febris",
+		},
+		Pemeriksaan: []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "LAB01"}},
+	})
+	var fErr *apperror.ForbiddenError
+	if !errors.As(err, &fErr) {
+		t.Fatalf("expected *apperror.ForbiddenError when cashier paid concurrently on Lab PK, got %T (%v)", err, err)
+	}
+}

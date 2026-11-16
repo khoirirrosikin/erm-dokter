@@ -20,9 +20,9 @@ import (
 func ProvideRouteConfig(db *sql.DB, cfg *config.Config, log *logger.Logger) *routes.RouteConfig {
 	apperror.SetLogger(log)
 
-	masterSvc := master.NewService(master.NewRepository(db), log)
-	obatSvc := obat.NewService(obat.NewRepository(db), log)
-	rawatJalanSvc := rawatjalan.NewService(rawatjalan.NewRepository(db), log, cfg.URLAntreanPoli)
+	masterSvc := master.NewService(master.NewRepository(db, cfg.KodeDepoFarmasi...), log)
+	obatSvc := obat.NewService(obat.NewRepository(db, cfg.KodeDepoFarmasi...), log)
+	rawatJalanSvc := rawatjalan.NewServiceWithMaxEditJam(rawatjalan.NewRepository(db), log, cfg.MaxEditRekamMedisJam, cfg.URLAntreanPoli)
 	rawatInapSvc := rawatinap.NewService(rawatinap.NewRepository(db), log)
 	tindakanSvc := tindakan.NewService(tindakan.NewRepository(db), log)
 	berkasSvc := berkasdigital.NewService(berkasdigital.NewRepository(db), cfg.URLBerkasDigital, log)

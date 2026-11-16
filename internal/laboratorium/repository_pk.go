@@ -71,7 +71,7 @@ func (r *repository) queryRiwayatLabPK(ctx context.Context, whereClause string, 
 			pl.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpl.nm_perawatan, pl.kd_jenis_prw) AS nama_tindakan,
 			pl.kategori,
-			pl.status,
+			COALESCE(pl.status, '') AS status,
 			COALESCE(DATE_FORMAT(pl.tgl_periksa, '%%Y-%%m-%%d'), '') AS tgl_periksa,
 			pl.jam AS jam_periksa,
 			pl.dokter_perujuk AS kd_dokter_perujuk,
@@ -145,7 +145,7 @@ func (r *repository) DetailHasilLabPK(ctx context.Context, noRawat string, kodeT
 			pl.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpl.nm_perawatan, pl.kd_jenis_prw) AS nama_tindakan,
 			pl.kategori,
-			pl.status,
+			COALESCE(pl.status, '') AS status,
 			COALESCE(DATE_FORMAT(pl.tgl_periksa, '%Y-%m-%d'), '') AS tgl_periksa,
 			pl.jam AS jam_periksa,
 			pl.dokter_perujuk AS kd_dokter_perujuk,
@@ -689,6 +689,19 @@ func (r *repository) DetailPermintaanLabPK(ctx context.Context, noPermintaan str
 	}, nil
 }
 
+const labPKUnlockedGuard = `COALESCE(DATE_FORMAT(tgl_sampel, '%Y-%m-%d'), '') IN ('', '0000-00-00')
+	AND jam_sampel = '00:00:00'
+	AND COALESCE(DATE_FORMAT(tgl_hasil, '%Y-%m-%d'), '') IN ('', '0000-00-00')
+	AND jam_hasil = '00:00:00'
+	AND NOT EXISTS (
+		SELECT 1 FROM permintaan_pemeriksaan_lab p
+		WHERE p.noorder = permintaan_lab.noorder AND p.stts_bayar = 'Sudah'
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM permintaan_detail_permintaan_lab d
+		WHERE d.noorder = permintaan_lab.noorder AND d.stts_bayar = 'Sudah'
+	)`
+
 func (r *repository) UpdatePermintaanLabPK(ctx context.Context, noPermintaan string, req SimpanPermintaanLabPKRequest, kodeTindakanList []string, templateMap map[string][]int) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -699,8 +712,7 @@ func (r *repository) UpdatePermintaanLabPK(ctx context.Context, noPermintaan str
 	updateHeaderQuery := `
 		UPDATE permintaan_lab 
 		SET tgl_permintaan = ?, jam_permintaan = ?, informasi_tambahan = ?, diagnosa_klinis = ?
-		WHERE noorder = ?
-	`
+		WHERE noorder = ? AND ` + labPKUnlockedGuard
 	res, err := tx.ExecContext(ctx, updateHeaderQuery, req.TanggalPermintaan, req.JamPermintaan, req.InformasiTambahan, req.DiagnosaKlinis, noPermintaan)
 	if err != nil {
 		return err
@@ -747,27 +759,10 @@ func (r *repository) UpdatePermintaanLabPK(ctx context.Context, noPermintaan str
 }
 
 func (r *repository) HapusPermintaanLabPK(ctx context.Context, noPermintaan string) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	deleteQuery := `DELETE FROM permintaan_lab WHERE noorder = ? AND ` + labPKUnlockedGuard
+	res, err := r.db.ExecContext(ctx, deleteQuery, noPermintaan)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM permintaan_detail_permintaan_lab WHERE noorder = ?`, noPermintaan); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM permintaan_pemeriksaan_lab WHERE noorder = ?`, noPermintaan); err != nil {
-		return err
-	}
-
-	res, err := tx.ExecContext(ctx, `DELETE FROM permintaan_lab WHERE noorder = ?`, noPermintaan)
-	if err != nil {
-		return err
-	}
-	if err := database.CheckRowsAffected(res); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return database.CheckRowsAffected(res)
 }

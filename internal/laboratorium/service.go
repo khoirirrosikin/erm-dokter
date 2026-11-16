@@ -281,6 +281,13 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
 	}
+	if infoRegistrasi == nil {
+		return apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
+	}
+
+	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
+		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, permintaan laboratorium tidak dapat %s", aksi))
+	}
 
 	if shared.IsPenjaminTerkunciSudahBayar(infoRegistrasi.StatusBayar, infoRegistrasi.KodePenjamin, s.kodePenjaminKunciBayar) {
 		return apperror.NewBusinessError(shared.PesanTerkunciSudahBayar(infoRegistrasi.KodePenjamin, "permintaan laboratorium", aksi))

@@ -157,6 +157,7 @@ type mockRawatJalanService struct {
 	rawatjalan.Service
 	tglReg string
 	jamReg string
+	stts   string
 	exists bool
 	err    error
 }
@@ -166,6 +167,24 @@ func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat 
 		return "", "", false, m.err
 	}
 	return m.tglReg, m.jamReg, m.exists, nil
+}
+
+func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	if !m.exists {
+		return nil, nil
+	}
+	stts := m.stts
+	if stts == "" {
+		stts = "Belum"
+	}
+	return &rawatjalan.InfoRegistrasiPasien{
+		TanggalRegistrasi: m.tglReg,
+		JamRegistrasi:     m.jamReg,
+		StatusPemeriksaan: stts,
+	}, nil
 }
 
 type mockRawatInapService struct {
@@ -990,4 +1009,20 @@ func TestService_SimpanResumePasien_DuplicateEntry1062ReturnsBusinessError(t *te
 			t.Fatalf("expected *apperror.BusinessError on Ranap 1062, got %T (%v)", err, err)
 		}
 	})
+}
+
+func TestService_SimpanResumePasien_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-15 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	rj := &mockRawatJalanService{tglReg: now.Format("2006-01-02"), jamReg: now.Format("15:04:05"), stts: "Batal", exists: true}
+	svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{})
+
+	_, err := svc.SimpanResumePasienRalan(context.Background(), noRawat, "DR01", resumepasien.SimpanResumePasienRalanRequest{
+		NoRawat:               noRawat,
+		DataResumePasienRalan: resumepasien.DataResumePasienRalan{KeluhanUtama: "Batuk", DiagnosaUtama: "ISPA"},
+	})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
 }

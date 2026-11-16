@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"erm-dokter/internal/pkg/database"
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
 )
@@ -62,8 +63,8 @@ func (s *service) UpdatePermintaanLabMB(ctx context.Context, kodeDokterLogin, no
 	}
 
 	if err := s.repo.UpdatePermintaanLabMB(ctx, noPermintaan, req, kodeTindakanList, templateMap); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, apperror.NewNotFoundError("Data permintaan laboratorium tidak ditemukan")
+		if handledErr, ok := s.resolveMutasiPermintaanLabMBError(ctx, noRawat, kodeDokterLogin, noPermintaan, statusLanjut, "diubah", err); ok {
+			return nil, handledErr
 		}
 		s.log.Error("Gagal memperbarui permintaan lab MB %s: %v", noPermintaan, err)
 		return nil, err
@@ -223,8 +224,8 @@ func (s *service) HapusPermintaanLabMB(ctx context.Context, noRawat string, noPe
 	}
 
 	if err := s.repo.HapusPermintaanLabMB(ctx, noPermintaan); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return apperror.NewNotFoundError("Data permintaan laboratorium tidak ditemukan")
+		if handledErr, ok := s.resolveMutasiPermintaanLabMBError(ctx, noRawat, kodeDokterLogin, noPermintaan, statusLanjut, "dihapus", err); ok {
+			return handledErr
 		}
 		s.log.Error("Gagal menghapus permintaan lab MB di repository %s: %v", noPermintaan, err)
 		return err
@@ -232,6 +233,31 @@ func (s *service) HapusPermintaanLabMB(ctx context.Context, noRawat string, noPe
 
 	s.log.Info("Berhasil menghapus permintaan lab MB %s untuk no_rawat %s (%s) oleh dokter %s", noPermintaan, noRawat, orderStatus, kodeDokterLogin)
 	return nil
+}
+
+func (s *service) resolveMutasiPermintaanLabMBError(ctx context.Context, noRawat, kodeDokterLogin, noPermintaan string, statusLanjut shared.StatusLanjut, aksi string, err error) (error, bool) {
+	if database.IsForeignKeyConstraint(err) {
+		s.log.Warn("Percobaan %s permintaan laboratorium MB %s oleh dokter %s ditolak oleh constraint FK: %v", aksi, noPermintaan, kodeDokterLogin, err)
+		return apperror.NewForbiddenError(fmt.Sprintf("Permintaan laboratorium sudah diproses oleh petugas, tidak dapat %s", aksi)), true
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		terbaru, detailErr := s.GetDetailPermintaanLabMB(ctx, noPermintaan)
+		if detailErr != nil {
+			var notFound *apperror.NotFoundError
+			if errors.As(detailErr, &notFound) {
+				return detailErr, true
+			}
+			return apperror.NewNotFoundError("Data permintaan laboratorium tidak ditemukan"), true
+		}
+		if valErr := s.validasiAksesDanStatusPermintaanLab(terbaru.PermintaanLabHeader, noRawat, kodeDokterLogin, statusLanjut, aksi); valErr != nil {
+			return valErr, true
+		}
+		if payErr := s.validasiStatusBayarMB(terbaru.NoPermintaan, aksi, terbaru.Pemeriksaan); payErr != nil {
+			return payErr, true
+		}
+		return apperror.NewNotFoundError("Data permintaan laboratorium tidak ditemukan"), true
+	}
+	return nil, false
 }
 
 func (s *service) formatPermintaanLabMB(item PermintaanLabMB) PermintaanLabMB {

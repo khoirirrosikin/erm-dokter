@@ -153,14 +153,15 @@ func TestConfigLoad_AllowedIPs_NoFallback(t *testing.T) {
 
 func TestConfig_Validate_Production_AllowedIPsRequired(t *testing.T) {
 	cfg := &config.Config{
-		AppEnv:             "production",
-		DBHost:             "localhost",
-		DBUser:             "root",
-		DBName:             "test_db",
-		JWTSecret:          "secret",
-		EncryptionKey:      "01234567890123456789012345678901",
-		URLBerkasDigital:   "http://localhost/berkas",
-		AllowedIPs:         nil,
+		AppEnv:           "production",
+		DBHost:           "localhost",
+		DBUser:           "root",
+		DBName:           "test_db",
+		JWTSecret:        "secret",
+		EncryptionKey:    "01234567890123456789012345678901",
+		KodeDepoFarmasi:  []string{"DPRJ", "DPRI"},
+		URLBerkasDigital: "http://localhost/berkas",
+		AllowedIPs:       nil,
 	}
 	os.Setenv("KODE_BERKAS_LAB_PA", "001")
 	defer os.Unsetenv("KODE_BERKAS_LAB_PA")
@@ -207,6 +208,46 @@ func TestConfigLoad_KodePenjaminKunciBayar(t *testing.T) {
 		cfgCustom.KodePenjaminKunciBayar[1] != "UMU" ||
 		cfgCustom.KodePenjaminKunciBayar[2] != "A09" {
 		t.Fatalf("Unexpected custom KodePenjaminKunciBayar: %v", cfgCustom.KodePenjaminKunciBayar)
+	}
+}
+
+func TestConfigLoad_AndValidate_KodeDepoFarmasiRequired(t *testing.T) {
+	os.Setenv("KODE_BERKAS_LAB_PA", "001")
+	defer os.Unsetenv("KODE_BERKAS_LAB_PA")
+
+	os.Setenv("KODE_DEPO_FARMASI", " DPRJ , DPRI, DPRJ , , GDF ")
+	defer os.Unsetenv("KODE_DEPO_FARMASI")
+
+	loaded := config.Load()
+	if len(loaded.KodeDepoFarmasi) != 3 ||
+		loaded.KodeDepoFarmasi[0] != "DPRJ" ||
+		loaded.KodeDepoFarmasi[1] != "DPRI" ||
+		loaded.KodeDepoFarmasi[2] != "GDF" {
+		t.Fatalf("expected deduplicated KodeDepoFarmasi [DPRJ DPRI GDF], got %v", loaded.KodeDepoFarmasi)
+	}
+
+	baseCfg := &config.Config{
+		AppEnv:           "development",
+		DBHost:           "localhost",
+		DBUser:           "root",
+		DBName:           "test_db",
+		JWTSecret:        "secret",
+		EncryptionKey:    "01234567890123456789012345678901",
+		URLBerkasDigital: "http://localhost/berkas",
+	}
+
+	if err := baseCfg.Validate(); err == nil {
+		t.Fatal("expected error when KodeDepoFarmasi is empty")
+	}
+
+	baseCfg.KodeDepoFarmasi = []string{"   "}
+	if err := baseCfg.Validate(); err == nil {
+		t.Fatal("expected error when KodeDepoFarmasi only has whitespace")
+	}
+
+	baseCfg.KodeDepoFarmasi = []string{"DPRJ"}
+	if err := baseCfg.Validate(); err != nil {
+		t.Fatalf("expected Validate to pass when KodeDepoFarmasi is set, got %v", err)
 	}
 }
 

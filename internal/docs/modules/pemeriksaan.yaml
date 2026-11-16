@@ -3,9 +3,17 @@ paths:
         get:
             tags: [Pemeriksaan]
             summary: Referensi Tingkat Kesadaran Pasien
-            description: Mengambil daftar tingkat kesadaran valid (GCS/AVPU) yang didukung sistem.
+            description: Mengambil daftar tingkat kesadaran valid (GCS/AVPU) yang didukung sistem. Jika `status_lanjut=ranap` dikirim, daftar turut menyertakan opsi khusus rawat inap (`Undersedasi`, `-`).
             security:
                 - BearerAuth: []
+            parameters:
+                - name: status_lanjut
+                  in: query
+                  required: false
+                  description: Opsional filter unit layanan (`ralan` atau `ranap`)
+                  schema:
+                    type: string
+                    enum: [ralan, ranap]
             responses:
                 "200":
                     description: Berhasil mengambil referensi tingkat kesadaran
@@ -884,7 +892,8 @@ components:
                     example: "15"
                 kesadaran:
                     type: string
-                    enum: [Compos Mentis, Somnolence, Sopor, Coma, Alert, Confusion, Voice, Pain, Unresponsive, Apatis, Delirium]
+                    description: Tingkat kesadaran pasien (`Undersedasi` dan `-` khusus `ranap`; input lama `Somnolen`/`Koma` dinormalisasi otomatis ke `Somnolence`/`Coma`).
+                    enum: [Compos Mentis, Somnolence, Sopor, Coma, Alert, Confusion, Voice, Pain, Unresponsive, Apatis, Delirium, Undersedasi, "-"]
                     example: Compos Mentis
                 keluhan:
                     type: string

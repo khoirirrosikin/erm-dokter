@@ -425,11 +425,14 @@ func TestDetailKunjunganAndRiwayat_PushesPredicatesIntoUnionBranches(t *testing.
 		if len(parts) != 2 {
 			t.Fatalf("expected 2 UNION ALL branches, got:\n%s", q)
 		}
-		if !strings.Contains(parts[0], "WHERE r.stts <> 'Batal' AND r.no_rawat = ?") {
+		if !strings.Contains(parts[0], "WHERE r.no_rawat = ?") {
 			t.Errorf("branch 1 missing pushed no_rawat predicate:\n%s", parts[0])
 		}
-		if !strings.Contains(parts[1], "WHERE r.stts <> 'Batal' AND rip.no_rawat = ?") {
+		if !strings.Contains(parts[1], "WHERE rip.no_rawat = ?") {
 			t.Errorf("branch 2 missing pushed rip.no_rawat predicate:\n%s", parts[1])
+		}
+		if strings.Contains(q, "r.stts <> 'Batal'") {
+			t.Errorf("DetailKunjungan must allow loading 'Batal' visits so doctor can revert status:\n%s", q)
 		}
 		if len(calls[0].args) != 2 {
 			t.Errorf("expected 2 args in service mode, got %d", len(calls[0].args))
@@ -486,4 +489,33 @@ func TestDetailKunjunganAndRiwayat_PushesPredicatesIntoUnionBranches(t *testing.
 			t.Errorf("unexpected args: %+v", calls[0].args)
 		}
 	})
+}
+
+func TestGetInfoPanggilAntrean_SinglePKLookupWithReferralJoin(t *testing.T) {
+	db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
+		return &stubRows{
+			cols: []string{"tgl_registrasi", "jam_reg", "stts", "kd_dokter_asal", "kd_poli_asal", "kd_dokter_rujukan", "kd_poli_rujukan"},
+			data: [][]driver.Value{{"2026-11-16", "09:15:00", "Belum", "D001", "U0001", "D002", "U0005"}},
+		}, nil
+	})
+
+	repo := NewRepository(db)
+	info, err := repo.GetInfoPanggilAntrean(context.Background(), "2026/11/16/000001", " D002 ")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if info == nil || info.KodeDokterRujukan != "D002" || info.KodePoliRujukan != "U0005" || info.KodePoliAsal != "U0001" {
+		t.Fatalf("unexpected info: %+v", info)
+	}
+
+	calls := drv.getCalls()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 DB query, got %d", len(calls))
+	}
+	if !strings.Contains(calls[0].query, "LEFT JOIN rujukan_internal_poli rip ON rip.no_rawat = r.no_rawat AND rip.kd_dokter = ?") {
+		t.Errorf("unexpected query: %s", calls[0].query)
+	}
+	if len(calls[0].args) != 2 || calls[0].args[0].Value != "D002" || calls[0].args[1].Value != "2026/11/16/000001" {
+		t.Errorf("unexpected args: %+v", calls[0].args)
+	}
 }

@@ -739,3 +739,79 @@ func TestService_SimpanPermintaanRadiologi_DuplicateKodeTindakan(t *testing.T) {
 		t.Fatalf("expected ValidationError on pemeriksaan[1].id_tindakan, got %v", err)
 	}
 }
+
+func TestService_SimpanPermintaanRadiologi_RejectsBatalVisit(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFn: func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+				StatusPemeriksaan: "Batal",
+			}, nil
+		},
+	}
+	svc := createTestService(&mockRepository{}, rj, &mockRawatInapService{}, &mockTindakanService{})
+
+	_, err := svc.SimpanPermintaanRadiologi(context.Background(), "DR01", shared.StatusLanjutRawatJalan, radiologi.SimpanPermintaanRadiologiRequest{
+		NoRawat:           "2026/11/16/000001",
+		TanggalPermintaan: now.Format("2006-01-02"),
+		JamPermintaan:     now.Add(2 * time.Minute).Format("15:04:05"),
+		DiagnosaKlinis:    "Batuk",
+		Pemeriksaan:       []radiologi.ItemPemeriksaanRadiologiRequest{{KodeTindakan: "RAD001"}},
+	})
+	var bizErr *apperror.BusinessError
+	if !errors.As(err, &bizErr) {
+		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
+	}
+}
+
+func TestService_UpdatePermintaanRadiologi_ConcurrentCashierRaceReturnsForbidden(t *testing.T) {
+	now := time.Now().Add(-10 * time.Minute)
+	noRawat := "2026/11/16/000001"
+	noOrder := "RAD202611160001"
+
+	detailCalls := 0
+	repo := &mockRepository{
+		detailPermintaanRadiologiFn: func(ctx context.Context, _ string) (*radiologi.DetailPermintaanRadiologi, error) {
+			detailCalls++
+			bayar := "Belum"
+			if detailCalls > 1 {
+				bayar = "Sudah"
+			}
+			return &radiologi.DetailPermintaanRadiologi{
+				PermintaanRadiologiHeader: radiologi.PermintaanRadiologiHeader{
+					NoPermintaan:  noOrder,
+					NoRawat:       noRawat,
+					DokterPerujuk: radiologi.DokterInfo{KodeDokter: "DR01"},
+					Status:        "ralan",
+					TanggalSampel: "0000-00-00",
+					JamSampel:     "00:00:00",
+					TanggalHasil:  "0000-00-00",
+					JamHasil:      "00:00:00",
+				},
+				Pemeriksaan: []radiologi.PemeriksaanRadiologiItem{
+					{KodeTindakan: "RAD001", NamaTindakan: "Thorax PA", StatusBayar: bayar},
+				},
+			}, nil
+		},
+		updatePermintaanRadiologiFn: func(ctx context.Context, _ string, _ radiologi.SimpanPermintaanRadiologiRequest, _ []string) error {
+			return sql.ErrNoRows
+		},
+	}
+
+	svc := createTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockTindakanService{})
+	_, err := svc.UpdatePermintaanRadiologi(context.Background(), "DR01", noRawat, noOrder, shared.StatusLanjutRawatJalan, radiologi.SimpanPermintaanRadiologiRequest{
+		NoRawat:           noRawat,
+		TanggalPermintaan: now.Format("2006-01-02"),
+		JamPermintaan:     now.Add(2 * time.Minute).Format("15:04:05"),
+		DiagnosaKlinis:    "Batuk",
+		Pemeriksaan:       []radiologi.ItemPemeriksaanRadiologiRequest{{KodeTindakan: "RAD001"}},
+	})
+	var fErr *apperror.ForbiddenError
+	if !errors.As(err, &fErr) {
+		t.Fatalf("expected *apperror.ForbiddenError when cashier paid concurrently, got %T (%v)", err, err)
+	}
+}

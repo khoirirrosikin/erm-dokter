@@ -687,3 +687,82 @@ func TestSimpanPermintaanLab_PK_PA_MB_RetryAndCleanClose(t *testing.T) {
 	})
 }
 
+type labZeroAffectedDriver struct {
+	queries   []string
+	rollbacks atomic.Int32
+}
+
+func (d *labZeroAffectedDriver) Connect(context.Context) (driver.Conn, error) {
+	return &labZeroAffectedConn{drv: d}, nil
+}
+func (d *labZeroAffectedDriver) Driver() driver.Driver { return nil }
+
+type labZeroAffectedConn struct {
+	drv *labZeroAffectedDriver
+}
+
+func (c *labZeroAffectedConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("unexpected Prepare after failed header guard")
+}
+func (c *labZeroAffectedConn) Close() error { return nil }
+func (c *labZeroAffectedConn) Begin() (driver.Tx, error) {
+	return &labZeroAffectedTx{drv: c.drv}, nil
+}
+func (c *labZeroAffectedConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+	c.drv.queries = append(c.drv.queries, query)
+	return driver.RowsAffected(0), nil
+}
+
+type labZeroAffectedTx struct {
+	drv *labZeroAffectedDriver
+}
+
+func (t *labZeroAffectedTx) Commit() error { return nil }
+func (t *labZeroAffectedTx) Rollback() error {
+	t.drv.rollbacks.Add(1)
+	return nil
+}
+
+func TestRepository_UpdateAndHapusLab_AtomicUnlockedGuard(t *testing.T) {
+	drv := &labZeroAffectedDriver{}
+	db := sql.OpenDB(drv)
+	defer db.Close()
+	repo := NewRepository(db)
+
+	hdr := PermintaanLabHeaderRequest{
+		TanggalPermintaan: "2026-11-16",
+		JamPermintaan:     "10:00:00",
+		DiagnosaKlinis:    "Febris",
+	}
+
+	if err := repo.UpdatePermintaanLabPK(context.Background(), "PK01", SimpanPermintaanLabPKRequest{PermintaanLabHeaderRequest: hdr}, []string{"L01"}, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for PK update, got %v", err)
+	}
+	if err := repo.HapusPermintaanLabPK(context.Background(), "PK01"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for PK delete, got %v", err)
+	}
+
+	if err := repo.UpdatePermintaanLabPA(context.Background(), "PA01", SimpanPermintaanLabPARequest{PermintaanLabHeaderRequest: hdr}, []string{"PA1"}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for PA update, got %v", err)
+	}
+	if err := repo.HapusPermintaanLabPA(context.Background(), "PA01"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for PA delete, got %v", err)
+	}
+
+	if err := repo.UpdatePermintaanLabMB(context.Background(), "MB01", SimpanPermintaanLabMBRequest{PermintaanLabHeaderRequest: hdr}, []string{"MB1"}, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for MB update, got %v", err)
+	}
+	if err := repo.HapusPermintaanLabMB(context.Background(), "MB01"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for MB delete, got %v", err)
+	}
+
+	if len(drv.queries) != 6 || drv.rollbacks.Load() != 3 {
+		t.Fatalf("expected 6 guarded queries (3 updates rolled back + 3 single-stmt deletes), got queries=%d rollbacks=%d", len(drv.queries), drv.rollbacks.Load())
+	}
+	for _, q := range drv.queries {
+		if strings.Contains(strings.ToUpper(q), "FOR UPDATE") || !strings.Contains(q, "stts_bayar = 'Sudah'") {
+			t.Fatalf("expected stts_bayar guard without FOR UPDATE, got: %s", q)
+		}
+	}
+}
+

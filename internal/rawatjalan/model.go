@@ -68,6 +68,16 @@ type InfoRegistrasiPasien struct {
 	StatusLanjut      string
 }
 
+type InfoPanggilAntrean struct {
+	TanggalRegistrasi string
+	JamRegistrasi     string
+	StatusPemeriksaan string
+	KodeDokterAsal    string
+	KodePoliAsal      string
+	KodeDokterRujukan string
+	KodePoliRujukan   string
+}
+
 type OpsiReferensi struct {
 	Value string `json:"value"`
 	Label string `json:"label"`

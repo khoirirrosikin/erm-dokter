@@ -24,7 +24,7 @@ func NewRepository(db *sql.DB) Repository {
 
 func (r *repository) FetchMasterBerkas(ctx context.Context) ([]MasterBerkasDigital, error) {
 	query := `
-		SELECT kode, nama 
+		SELECT kode, COALESCE(nama, '') AS nama 
 		FROM master_berkas_digital 
 		ORDER BY kode ASC
 	`

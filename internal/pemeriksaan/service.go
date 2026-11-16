@@ -21,6 +21,7 @@ type Service interface {
 	DaftarPemeriksaanByRM(ctx context.Context, noRM string, statusLanjut shared.StatusLanjut, filter FilterDaftarPemeriksaan) ([]Pemeriksaan, shared.PaginationMeta, error)
 	DetailPemeriksaan(ctx context.Context, id IdPemeriksaan, statusLanjut shared.StatusLanjut) (*Pemeriksaan, error)
 	DaftarKesadaran(ctx context.Context) []OpsiReferensi
+	DaftarKesadaranByStatus(ctx context.Context, statusLanjut shared.StatusLanjut) []OpsiReferensi
 	SimpanPemeriksaan(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req SimpanPemeriksaanRequest) (*Pemeriksaan, error)
 	UpdatePemeriksaan(ctx context.Context, kodeDokter string, id IdPemeriksaan, statusLanjut shared.StatusLanjut, req UpdatePemeriksaanRequest) (*Pemeriksaan, error)
 	HapusPemeriksaan(ctx context.Context, kodeDokter string, id IdPemeriksaan, statusLanjut shared.StatusLanjut) error
@@ -107,8 +108,16 @@ func (s *service) DetailPemeriksaan(ctx context.Context, id IdPemeriksaan, statu
 }
 
 func (s *service) DaftarKesadaran(ctx context.Context) []OpsiReferensi {
-	opsi := make([]OpsiReferensi, len(ListKesadaran))
-	for i, k := range ListKesadaran {
+	return s.DaftarKesadaranByStatus(ctx, shared.StatusLanjutRawatJalan)
+}
+
+func (s *service) DaftarKesadaranByStatus(ctx context.Context, statusLanjut shared.StatusLanjut) []OpsiReferensi {
+	sumber := ListKesadaran
+	if statusLanjut == shared.StatusLanjutRawatInap {
+		sumber = ListKesadaranRanap
+	}
+	opsi := make([]OpsiReferensi, len(sumber))
+	for i, k := range sumber {
 		opsi[i] = OpsiReferensi{
 			Value: string(k),
 			Label: string(k),
@@ -234,14 +243,24 @@ func (s *service) validasiKepemilikanDokter(pemeriksaan *Pemeriksaan, kodeDokter
 }
 
 func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tanggalPemeriksaan, jamPemeriksaan string, statusLanjut shared.StatusLanjut, aksi string) error {
-	tanggalRegistrasi, jamRegistrasi, exists, err := s.rawatJalanService.GetWaktuRegistrasi(ctx, noRawat)
+	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+		}
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
 	}
-	if !exists {
+	if infoRegistrasi == nil {
 		return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
 	}
+	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
+		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, pemeriksaan tidak dapat %s", aksi))
+	}
+
+	tanggalRegistrasi := infoRegistrasi.TanggalRegistrasi
+	jamRegistrasi := infoRegistrasi.JamRegistrasi
 
 	waktuRegistrasi, err := shared.ParseWaktu(tanggalRegistrasi, jamRegistrasi)
 	if err != nil {

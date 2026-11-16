@@ -27,12 +27,13 @@ func NewRepository(db *sql.DB, userKey string, passwordKey string) Repository {
 func (r *repository) VerifikasiLogin(ctx context.Context, username string, password string) (*User, error) {
 	query := `
 		SELECT 
-			AES_DECRYPT(u.id_user, ?) AS kode_dokter,
-			d.nm_dokter AS nama_user
+			COALESCE(CAST(AES_DECRYPT(u.id_user, ?) AS CHAR), '') AS kode_dokter,
+			COALESCE(d.nm_dokter, '') AS nama_user
 		FROM user u
 		INNER JOIN dokter d ON AES_DECRYPT(u.id_user, ?) = d.kd_dokter
 		WHERE u.id_user = AES_ENCRYPT(?, ?)
 		  AND u.password = AES_ENCRYPT(?, ?)
+		  AND d.status = '1'
 		LIMIT 1
 	`
 
