@@ -32,10 +32,16 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o erm-dokter cmd/api/main.go
           sha256sum erm-dokter > erm-dokter.sha256
 
+      - name: Update Latest Tag Reference
+        run: |
+          git tag -f latest "${{ github.sha }}"
+          git push origin refs/tags/latest --force
+
       - name: Update Latest Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
+          target_commitish: ${{ github.sha }}
           name: "Latest Production Build"
           files: |
             erm-dokter
