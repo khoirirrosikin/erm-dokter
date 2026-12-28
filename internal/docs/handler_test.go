@@ -240,3 +240,34 @@ func TestDocsHandler_ServeLiveReload_ModularDir(t *testing.T) {
 		t.Errorf("expected stream to contain 'data: reload', got: %s", body)
 	}
 }
+
+func TestDocsHandler_Close_TerminatesServeLiveReload(t *testing.T) {
+	tempDir := t.TempDir()
+	specFile := filepath.Join(tempDir, "test_spec.yaml")
+	if err := os.WriteFile(specFile, []byte("initial spec"), 0644); err != nil {
+		t.Fatalf("failed to write test spec file: %v", err)
+	}
+
+	handler := docs.NewHandlerWithFilePath(specFile)
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "/docs/live-reload", nil)
+	w := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mux.ServeHTTP(w, req)
+	}()
+
+	time.Sleep(80 * time.Millisecond)
+	handler.Close()
+	handler.Close()
+
+	select {
+	case <-done:
+	case <-time.After(1 * time.Second):
+		t.Fatal("ServeLiveReload did not exit promptly after handler.Close()")
+	}
+}

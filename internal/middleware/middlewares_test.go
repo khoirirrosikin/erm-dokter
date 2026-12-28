@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/response"
 	"erm-dokter/internal/pkg/token"
@@ -89,6 +91,47 @@ func TestJWTMiddleware(t *testing.T) {
 
 		if rr.Code != http.StatusUnauthorized {
 			t.Errorf("Expected status 401 when X-API-Key is sent to JWTMiddleware, got %d", rr.Code)
+		}
+	})
+
+	t.Run("Empty KodeDokter in Token Rejected by JWTMiddleware", func(t *testing.T) {
+		emptyDocToken, err := token.GenerateToken("   ", "Tanpa Kode", testSecret, 1*time.Hour)
+		if err != nil {
+			t.Fatalf("Failed to generate token: %v", err)
+		}
+		noGetKodeHandler := jwtMw(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set("Authorization", "Bearer "+emptyDocToken)
+		rr := httptest.NewRecorder()
+		noGetKodeHandler.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("Expected status 401 for empty kode_dokter in JWTMiddleware, got %d", rr.Code)
+		}
+	})
+
+	t.Run("Non-Dokter Role in Token Rejected by JWTMiddleware", func(t *testing.T) {
+		claims := token.Claims{
+			KodeDokter: "DR001",
+			NamaUser:   "Service Impersonator",
+			Role:       middleware.RoleService,
+			RegisteredClaims: jwt.RegisteredClaims{
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(1 * time.Hour)),
+			},
+		}
+		signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(testSecret))
+		if err != nil {
+			t.Fatalf("Failed to sign custom claims: %v", err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set("Authorization", "Bearer "+signed)
+		rr := httptest.NewRecorder()
+		wrapped.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("Expected status 401 for non-dokter role in JWTMiddleware, got %d", rr.Code)
 		}
 	})
 }

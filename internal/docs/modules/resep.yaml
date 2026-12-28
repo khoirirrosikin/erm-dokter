@@ -940,11 +940,11 @@ components:
                     example: "2026/04/22/036934"
                 tanggal_peresepan:
                     type: string
-                    description: Tanggal peresepan obat (YYYY-MM-DD)
+                    description: Tanggal peresepan obat (YYYY-MM-DD). Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-08-28"
                 jam_peresepan:
                     type: string
-                    description: Jam peresepan obat (HH:mm:ss)
+                    description: Jam peresepan obat (HH:mm:ss atau HH:mm). Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "10:00:00"
                 resep_dokter:
                     type: array

@@ -1,12 +1,12 @@
 package resumepasien
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/crypto"
 	"erm-dokter/internal/pkg/response"
+	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
 )
 
@@ -65,8 +65,7 @@ func (h *Handler) SimpanResumePasienRalan(w http.ResponseWriter, r *http.Request
 	}
 
 	var req SimpanResumePasienRalanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data resume tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data resume tidak valid") {
 		return
 	}
 
@@ -106,8 +105,7 @@ func (h *Handler) UpdateResumePasienRalan(w http.ResponseWriter, r *http.Request
 	}
 
 	var req UpdateResumePasienRalanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data resume tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data resume tidak valid") {
 		return
 	}
 

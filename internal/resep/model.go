@@ -126,6 +126,9 @@ type SimpanResepRequest struct {
 	JamPeresepan     string              `json:"jam_peresepan"`
 	ResepDokter      []ResepDokterInput  `json:"resep_dokter"`
 	ResepRacikan     []ResepRacikanInput `json:"resep_racikan"`
+
+	tanggalDefaultOtomatis bool
+	jamDefaultOtomatis     bool
 }
 
 type ResepDokterInput struct {
@@ -147,15 +150,12 @@ type ResepRacikanDetailInput struct {
 	Kandungan string `json:"kandungan"`
 }
 
-func (r *SimpanResepRequest) Sanitize() {
+func (r *SimpanResepRequest) sanitizeCommon() {
 	r.NoRawat = strings.TrimSpace(r.NoRawat)
 	r.TanggalPeresepan = strings.TrimSpace(r.TanggalPeresepan)
 	r.JamPeresepan = strings.TrimSpace(r.JamPeresepan)
-	if r.TanggalPeresepan == "" {
-		r.TanggalPeresepan = time.Now().Format("2006-01-02")
-	}
-	if r.JamPeresepan == "" {
-		r.JamPeresepan = time.Now().Format("15:04:05")
+	if len(r.JamPeresepan) == 5 && strings.Count(r.JamPeresepan, ":") == 1 {
+		r.JamPeresepan += ":00"
 	}
 
 	for i := range r.ResepDokter {
@@ -174,6 +174,23 @@ func (r *SimpanResepRequest) Sanitize() {
 			r.ResepRacikan[i].Detail[j].Kandungan = strings.TrimSpace(r.ResepRacikan[i].Detail[j].Kandungan)
 		}
 	}
+}
+
+func (r *SimpanResepRequest) Sanitize() {
+	r.sanitizeCommon()
+	now := time.Now()
+	if r.TanggalPeresepan == "" {
+		r.TanggalPeresepan = now.Format("2006-01-02")
+		r.tanggalDefaultOtomatis = true
+	}
+	if r.JamPeresepan == "" {
+		r.JamPeresepan = now.Format("15:04:05")
+		r.jamDefaultOtomatis = true
+	}
+}
+
+func (r *SimpanResepRequest) SanitizeForUpdate() {
+	r.sanitizeCommon()
 }
 
 func (r *SimpanResepRequest) Validate() apperror.ValidationError {
@@ -199,11 +216,73 @@ func (r *SimpanResepRequest) Validate() apperror.ValidationError {
 			jam.Hour(), jam.Minute(), jam.Second(), 0,
 			time.Local,
 		)
-		if waktuPeresepan.After(time.Now()) {
+		if waktuPeresepan.After(time.Now().Add(5 * time.Minute)) {
 			errs["tanggal_peresepan"] = "Waktu peresepan tidak boleh melebihi waktu saat ini"
 		}
 	}
 
+	r.validateItems(errs)
+
+	if len(errs) > 0 {
+		return errs
+	}
+	return nil
+}
+
+func (r *SimpanResepRequest) ValidateForUpdate() apperror.ValidationError {
+	errs := make(apperror.ValidationError)
+
+	if r.NoRawat == "" {
+		errs["no_rawat"] = "Nomor rawat wajib diisi"
+	}
+
+	var (
+		tgl    time.Time
+		jam    time.Time
+		errTgl error
+		errJam error
+	)
+
+	if r.TanggalPeresepan != "" {
+		tgl, errTgl = time.Parse("2006-01-02", r.TanggalPeresepan)
+		if errTgl != nil {
+			errs["tanggal_peresepan"] = "Format tanggal peresepan harus YYYY-MM-DD"
+		}
+	}
+
+	if r.JamPeresepan != "" {
+		jam, errJam = time.Parse("15:04:05", r.JamPeresepan)
+		if errJam != nil {
+			errs["jam_peresepan"] = "Format jam peresepan harus HH:mm:ss"
+		}
+	}
+
+	batasMasaDepan := time.Now().Add(5 * time.Minute)
+	if r.TanggalPeresepan != "" && r.JamPeresepan != "" && errTgl == nil && errJam == nil {
+		waktuPeresepan := time.Date(
+			tgl.Year(), tgl.Month(), tgl.Day(),
+			jam.Hour(), jam.Minute(), jam.Second(), 0,
+			time.Local,
+		)
+		if waktuPeresepan.After(batasMasaDepan) {
+			errs["tanggal_peresepan"] = "Waktu peresepan tidak boleh melebihi waktu saat ini"
+		}
+	} else if r.TanggalPeresepan != "" && errTgl == nil {
+		awalHari := time.Date(tgl.Year(), tgl.Month(), tgl.Day(), 0, 0, 0, 0, time.Local)
+		if awalHari.After(batasMasaDepan) {
+			errs["tanggal_peresepan"] = "Waktu peresepan tidak boleh melebihi waktu saat ini"
+		}
+	}
+
+	r.validateItems(errs)
+
+	if len(errs) > 0 {
+		return errs
+	}
+	return nil
+}
+
+func (r *SimpanResepRequest) validateItems(errs apperror.ValidationError) {
 	if len(r.ResepDokter) == 0 && len(r.ResepRacikan) == 0 {
 		errs["resep"] = "Resep obat harus memiliki minimal 1 obat non-racikan atau obat racikan"
 	}
@@ -257,11 +336,5 @@ func (r *SimpanResepRequest) Validate() apperror.ValidationError {
 				}
 			}
 		}
-
 	}
-
-	if len(errs) > 0 {
-		return errs
-	}
-	return nil
 }

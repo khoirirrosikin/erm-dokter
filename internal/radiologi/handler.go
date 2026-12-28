@@ -1,7 +1,6 @@
 package radiologi
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -169,8 +168,7 @@ func (h *Handler) SimpanPermintaanRadiologi(w http.ResponseWriter, r *http.Reque
 	}
 
 	var req SimpanPermintaanRadiologiRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data permintaan radiologi tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data permintaan radiologi tidak valid") {
 		return
 	}
 
@@ -333,8 +331,7 @@ func (h *Handler) UpdatePermintaanRadiologi(w http.ResponseWriter, r *http.Reque
 	}
 
 	var req SimpanPermintaanRadiologiRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data permintaan radiologi tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data permintaan radiologi tidak valid") {
 		return
 	}
 

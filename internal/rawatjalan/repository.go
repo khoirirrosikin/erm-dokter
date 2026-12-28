@@ -21,6 +21,8 @@ type Repository interface {
 	GetWaktuRegistrasi(ctx context.Context, noRawat string) (tanggal string, jam string, exists bool, err error)
 	GetInfoRegistrasi(ctx context.Context, noRawat string) (*InfoRegistrasiPasien, error)
 	GetInfoPanggilAntrean(ctx context.Context, noRawat string, kodeDokter string) (*InfoPanggilAntrean, error)
+	GetInfoUpdateStatusKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*InfoUpdateStatusKunjungan, error)
+	CekTransaksiAktifKunjungan(ctx context.Context, noRawat string) (*RingkasanTransaksiKunjungan, error)
 	GetKodePoliByNoRawat(ctx context.Context, noRawat string, kodeDokter string) (string, error)
 	CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (exists bool, authorized bool, err error)
 	UpdateStatusPemeriksaan(ctx context.Context, noRawat string, status StatusPemeriksaan) error
@@ -502,8 +504,8 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 		if dataErr != nil {
 			return nil, 0, dataErr
 		}
-		if totalData == 0 {
-			return make([]KunjunganRawatJalan, 0), 0, nil
+		if totalData == 0 || offset >= totalData {
+			return make([]KunjunganRawatJalan, 0), totalData, nil
 		}
 		return daftarAntrean, totalData, nil
 
@@ -532,8 +534,8 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 		if dataErr != nil {
 			return nil, 0, dataErr
 		}
-		if totalData == 0 {
-			return make([]KunjunganRawatJalan, 0), 0, nil
+		if totalData == 0 || offset >= totalData {
+			return make([]KunjunganRawatJalan, 0), totalData, nil
 		}
 		return daftarAntrean, totalData, nil
 
@@ -564,8 +566,8 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 		}
 
 		totalData := countNonRujukan + countRujukan
-		if totalData == 0 {
-			return make([]KunjunganRawatJalan, 0), 0, nil
+		if totalData == 0 || offset >= totalData {
+			return make([]KunjunganRawatJalan, 0), totalData, nil
 		}
 
 		if countRujukan == 0 {
@@ -585,6 +587,18 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 		}
 
 		innerLimit := offset + limit
+		if innerLimit > totalData {
+			innerLimit = totalData
+		}
+		limitNonRujukan := innerLimit
+		if limitNonRujukan > countNonRujukan {
+			limitNonRujukan = countNonRujukan
+		}
+		limitRujukan := innerLimit
+		if limitRujukan > countRujukan {
+			limitRujukan = countRujukan
+		}
+
 		var (
 			branch1 []KunjunganRawatJalan
 			branch2 []KunjunganRawatJalan
@@ -595,11 +609,11 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 		dataWG.Add(2)
 		go func() {
 			defer dataWG.Done()
-			branch1, err1 = r.queryBukanRujukanPage(ctx, kodeDokter, filter, orderBy, sortOrder, innerLimit, 0)
+			branch1, err1 = r.queryBukanRujukanPage(ctx, kodeDokter, filter, orderBy, sortOrder, limitNonRujukan, 0)
 		}()
 		go func() {
 			defer dataWG.Done()
-			branch2, err2 = r.queryRujukanPage(ctx, kodeDokter, filter, orderBy, sortOrder, innerLimit, 0)
+			branch2, err2 = r.queryRujukanPage(ctx, kodeDokter, filter, orderBy, sortOrder, limitRujukan, 0)
 		}()
 		dataWG.Wait()
 
@@ -665,9 +679,9 @@ func (r *repository) RiwayatKunjunganPasien(ctx context.Context, noRekamMedis st
 	query := fmt.Sprintf(`
 		SELECT * 
 		FROM (
-			%s WHERE r.stts <> 'Batal' AND r.no_rkm_medis = ?
+			%s WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?
 			UNION ALL
-			%s WHERE r.stts <> 'Batal' AND r.no_rkm_medis = ?
+			%s WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?
 		) AS t 
 		ORDER BY t.tanggal_registrasi DESC, t.jam_registrasi DESC
 	`, selectKunjunganBukanRujukan, selectKunjunganRujukan)
@@ -799,32 +813,152 @@ func (r *repository) GetKodePoliByNoRawat(ctx context.Context, noRawat string, k
 	return strings.TrimSpace(kdPoli), nil
 }
 
+const guardBatalKunjunganWhere = `
+	AND status_lanjut <> 'Ranap'
+	AND status_bayar <> 'Sudah Bayar'
+	AND NOT EXISTS (SELECT 1 FROM kamar_inap ki WHERE ki.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM rujukan_internal_poli rip WHERE rip.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM resep_obat ro WHERE ro.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM permintaan_radiologi pr WHERE pr.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM periksa_radiologi pxr WHERE pxr.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM permintaan_lab pl WHERE pl.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM permintaan_labpa plpa WHERE plpa.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM permintaan_labmb plmb WHERE plmb.no_rawat = reg_periksa.no_rawat)
+	AND NOT EXISTS (SELECT 1 FROM periksa_lab pxl WHERE pxl.no_rawat = reg_periksa.no_rawat)
+`
+
+func (r *repository) GetInfoUpdateStatusKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*InfoUpdateStatusKunjungan, error) {
+	cleanDokter := strings.TrimSpace(kodeDokter)
+	query := `
+		SELECT
+			COALESCE(DATE_FORMAT(r.tgl_registrasi, '%Y-%m-%d'), '') AS tgl_registrasi,
+			COALESCE(r.jam_reg, '') AS jam_reg,
+			COALESCE(r.stts, '') AS stts,
+			COALESCE(r.status_lanjut, '') AS status_lanjut,
+			COALESCE(r.kd_pj, '') AS kd_pj,
+			COALESCE(r.status_bayar, '') AS status_bayar,
+			COALESCE(r.kd_dokter, '') AS kd_dokter_asal,
+			CASE
+				WHEN ? <> '' AND EXISTS(
+					SELECT 1 FROM rujukan_internal_poli rip
+					WHERE rip.no_rawat = r.no_rawat AND rip.kd_dokter = ?
+				) THEN 1
+				ELSE 0
+			END AS is_dokter_rujukan,
+			EXISTS(
+				SELECT 1 FROM kamar_inap ki
+				WHERE ki.no_rawat = r.no_rawat
+			) AS has_kamar_inap
+		FROM reg_periksa r
+		WHERE r.no_rawat = ?
+		LIMIT 1
+	`
+	var info InfoUpdateStatusKunjungan
+	err := r.db.QueryRowContext(ctx, query, cleanDokter, cleanDokter, noRawat).Scan(
+		&info.TanggalRegistrasi,
+		&info.JamRegistrasi,
+		&info.StatusPemeriksaan,
+		&info.StatusLanjut,
+		&info.KodePenjamin,
+		&info.StatusBayar,
+		&info.KodeDokterAsal,
+		&info.IsDokterRujukan,
+		&info.HasKamarInap,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gagal query info update status kunjungan: %w", err)
+	}
+	return &info, nil
+}
+
+func (r *repository) CekTransaksiAktifKunjungan(ctx context.Context, noRawat string) (*RingkasanTransaksiKunjungan, error) {
+	query := `
+		SELECT
+			EXISTS(SELECT 1 FROM rujukan_internal_poli rip WHERE rip.no_rawat = ?) AS has_rujukan_internal,
+			EXISTS(SELECT 1 FROM resep_obat ro WHERE ro.no_rawat = ?) AS has_resep,
+			(
+				EXISTS(SELECT 1 FROM permintaan_radiologi pr WHERE pr.no_rawat = ?)
+				OR EXISTS(SELECT 1 FROM periksa_radiologi pxr WHERE pxr.no_rawat = ?)
+			) AS has_radiologi,
+			(
+				EXISTS(SELECT 1 FROM permintaan_lab pl WHERE pl.no_rawat = ?)
+				OR EXISTS(SELECT 1 FROM permintaan_labpa plpa WHERE plpa.no_rawat = ?)
+				OR EXISTS(SELECT 1 FROM permintaan_labmb plmb WHERE plmb.no_rawat = ?)
+				OR EXISTS(SELECT 1 FROM periksa_lab pxl WHERE pxl.no_rawat = ?)
+			) AS has_lab
+	`
+	var ringkasan RingkasanTransaksiKunjungan
+	err := r.db.QueryRowContext(
+		ctx,
+		query,
+		noRawat,
+		noRawat,
+		noRawat,
+		noRawat,
+		noRawat,
+		noRawat,
+		noRawat,
+		noRawat,
+	).Scan(
+		&ringkasan.HasRujukanInternal,
+		&ringkasan.HasResep,
+		&ringkasan.HasRadiologi,
+		&ringkasan.HasLab,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("gagal query ringkasan transaksi aktif kunjungan: %w", err)
+	}
+	return &ringkasan, nil
+}
+
 func (r *repository) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
+	cleanKodeDokter := strings.TrimSpace(kodeDokter)
+	if cleanKodeDokter == "" {
+		var dummy int
+		err := r.db.QueryRowContext(ctx, "SELECT 1 FROM reg_periksa WHERE no_rawat = ? LIMIT 1", noRawat).Scan(&dummy)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, false, nil
+		}
+		if err != nil {
+			return false, false, fmt.Errorf("gagal query kunjungan reg_periksa: %w", err)
+		}
+		return true, false, nil
+	}
+
+	query := `
+		SELECT
+			COALESCE(r.kd_dokter, '') AS kd_dokter,
+			EXISTS(
+				SELECT 1
+				FROM rujukan_internal_poli rip
+				WHERE rip.no_rawat = r.no_rawat AND rip.kd_dokter = ?
+			) AS is_rujukan
+		FROM reg_periksa r
+		WHERE r.no_rawat = ?
+		LIMIT 1
+	`
 	var kdDokter string
-	err := r.db.QueryRowContext(ctx, "SELECT COALESCE(kd_dokter, '') FROM reg_periksa WHERE no_rawat = ? LIMIT 1", noRawat).Scan(&kdDokter)
+	var isRujukan bool
+	err := r.db.QueryRowContext(ctx, query, cleanKodeDokter, noRawat).Scan(&kdDokter, &isRujukan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("gagal query kunjungan reg_periksa: %w", err)
+		return false, false, fmt.Errorf("gagal query akses kunjungan: %w", err)
 	}
 
-	cleanKodeDokter := strings.TrimSpace(kodeDokter)
-	if cleanKodeDokter == "" || strings.TrimSpace(kdDokter) == cleanKodeDokter {
-		return true, true, nil
-	}
-
-	var countRujukan int
-	err = r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM rujukan_internal_poli WHERE no_rawat = ? AND kd_dokter = ?", noRawat, cleanKodeDokter).Scan(&countRujukan)
-	if err != nil {
-		return true, false, fmt.Errorf("gagal query rujukan internal: %w", err)
-	}
-
-	return true, countRujukan > 0, nil
+	authorized := strings.TrimSpace(kdDokter) == cleanKodeDokter || isRujukan
+	return true, authorized, nil
 }
 
 func (r *repository) UpdateStatusPemeriksaan(ctx context.Context, noRawat string, status StatusPemeriksaan) error {
 	query := "UPDATE reg_periksa SET stts = ? WHERE no_rawat = ?"
+	if status == StatusBatal {
+		query += guardBatalKunjunganWhere
+	}
 	res, err := r.db.ExecContext(ctx, query, string(status), noRawat)
 	if err != nil {
 		return fmt.Errorf("gagal update status pemeriksaan kunjungan: %w", err)

@@ -19,10 +19,13 @@ type stubQueryCall struct {
 
 type stubQueryHandler func(query string, args []driver.NamedValue) (driver.Rows, error)
 
+type stubExecHandler func(query string, args []driver.NamedValue) (driver.Result, error)
+
 type stubDriver struct {
-	mu      sync.Mutex
-	calls   []stubQueryCall
-	handler stubQueryHandler
+	mu          sync.Mutex
+	calls       []stubQueryCall
+	handler     stubQueryHandler
+	execHandler stubExecHandler
 }
 
 func (d *stubDriver) record(query string, args []driver.NamedValue) {
@@ -56,6 +59,14 @@ func (c *stubConn) Begin() (driver.Tx, error)             { return nil, driver.E
 func (c *stubConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.drv.record(query, args)
 	return c.drv.handler(query, args)
+}
+
+func (c *stubConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	c.drv.record(query, args)
+	if c.drv.execHandler != nil {
+		return c.drv.execHandler(query, args)
+	}
+	return driver.RowsAffected(1), nil
 }
 
 type stubRows struct {
@@ -481,9 +492,9 @@ func TestDetailKunjunganAndRiwayat_PushesPredicatesIntoUnionBranches(t *testing.
 		if len(parts) != 2 {
 			t.Fatalf("expected 2 UNION ALL branches, got:\n%s", calls[0].query)
 		}
-		if !strings.Contains(parts[0], "WHERE r.stts <> 'Batal' AND r.no_rkm_medis = ?") ||
-			!strings.Contains(parts[1], "WHERE r.stts <> 'Batal' AND r.no_rkm_medis = ?") {
-			t.Errorf("expected pushed r.no_rkm_medis predicate in both UNION ALL branches:\n%s", calls[0].query)
+		if !strings.Contains(parts[0], "WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?") ||
+			!strings.Contains(parts[1], "WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?") {
+			t.Errorf("expected pushed r.no_rkm_medis predicate with COALESCE(r.stts, '') in both UNION ALL branches:\n%s", calls[0].query)
 		}
 		if len(calls[0].args) != 2 || calls[0].args[0].Value != "000123" || calls[0].args[1].Value != "000123" {
 			t.Errorf("unexpected args: %+v", calls[0].args)
@@ -518,4 +529,181 @@ func TestGetInfoPanggilAntrean_SinglePKLookupWithReferralJoin(t *testing.T) {
 	if len(calls[0].args) != 2 || calls[0].args[0].Value != "D002" || calls[0].args[1].Value != "2026/11/16/000001" {
 		t.Errorf("unexpected args: %+v", calls[0].args)
 	}
+}
+
+func TestCekAksesKunjungan_FailClosedAndSinglePKQuery(t *testing.T) {
+	t.Run("Fail-closed when kodeDokter is empty while still verifying visit existence", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
+			return &stubRows{
+				cols: []string{"1"},
+				data: [][]driver.Value{{int64(1)}},
+			}, nil
+		})
+		repo := NewRepository(db)
+
+		exists, authorized, err := repo.CekAksesKunjungan(context.Background(), "2026/11/26/000001", "   ")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !exists {
+			t.Fatal("expected exists=true")
+		}
+		if authorized {
+			t.Fatal("expected authorized=false (fail-closed) when kodeDokter is empty")
+		}
+		if len(drv.getCalls()) != 1 {
+			t.Fatalf("expected 1 PK query, got %d", len(drv.getCalls()))
+		}
+	})
+
+	t.Run("Single PK query with EXISTS(rujukan_internal_poli) authorizes consultant doctor", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
+			return &stubRows{
+				cols: []string{"kd_dokter", "is_rujukan"},
+				data: [][]driver.Value{{"D001", int64(1)}},
+			}, nil
+		})
+		repo := NewRepository(db)
+
+		exists, authorized, err := repo.CekAksesKunjungan(context.Background(), "2026/11/26/000001", "D002")
+		if err != nil || !exists || !authorized {
+			t.Fatalf("expected exists=true authorized=true err=nil, got exists=%v authorized=%v err=%v", exists, authorized, err)
+		}
+		calls := drv.getCalls()
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 DB query, got %d", len(calls))
+		}
+		if !strings.Contains(calls[0].query, "FROM rujukan_internal_poli rip") {
+			t.Errorf("expected EXISTS rujukan_internal_poli in single query, got: %s", calls[0].query)
+		}
+	})
+}
+
+func TestUpdateStatusPemeriksaan_AtomicGuardOnBatal(t *testing.T) {
+	t.Run("Non-Batal status runs simple PK update without transaction subqueries", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, nil)
+		repo := NewRepository(db)
+
+		if err := repo.UpdateStatusPemeriksaan(context.Background(), "2026/11/26/000001", StatusSudah); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		calls := drv.getCalls()
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 exec call, got %d", len(calls))
+		}
+		if strings.Contains(calls[0].query, "NOT EXISTS") {
+			t.Errorf("did not expect NOT EXISTS guard on non-Batal update: %s", calls[0].query)
+		}
+	})
+
+	t.Run("Batal status enforces atomic Ranap, Sudah Bayar, and active transaction NOT EXISTS guards", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, nil)
+		drv.execHandler = func(_ string, _ []driver.NamedValue) (driver.Result, error) {
+			return driver.RowsAffected(0), nil
+		}
+		repo := NewRepository(db)
+
+		err := repo.UpdateStatusPemeriksaan(context.Background(), "2026/11/26/000001", StatusBatal)
+		if err == nil || err != sql.ErrNoRows {
+			t.Fatalf("expected sql.ErrNoRows when atomic guard rejects Batal, got %v", err)
+		}
+		calls := drv.getCalls()
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 exec call, got %d", len(calls))
+		}
+		q := calls[0].query
+		for _, fragment := range []string{
+			"status_lanjut <> 'Ranap'",
+			"status_bayar <> 'Sudah Bayar'",
+			"FROM kamar_inap ki",
+			"FROM rujukan_internal_poli rip",
+			"FROM resep_obat ro",
+			"FROM permintaan_radiologi pr",
+			"FROM periksa_radiologi pxr",
+			"FROM permintaan_lab pl",
+			"FROM permintaan_labpa plpa",
+			"FROM permintaan_labmb plmb",
+			"FROM periksa_lab pxl",
+		} {
+			if !strings.Contains(q, fragment) {
+				t.Errorf("missing atomic guard fragment %q in query:\n%s", fragment, q)
+			}
+		}
+	})
+}
+
+func TestDaftarAntreanDokter_OutOfBoundsShortCircuitAndLimitClamp(t *testing.T) {
+	t.Run("Short-circuits without row query when offset >= totalData", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			switch {
+			case strings.HasPrefix(query, "SELECT COUNT(*) FROM reg_periksa r"):
+				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(3)}}}, nil
+			case strings.HasPrefix(query, "SELECT COUNT(*) FROM rujukan_internal_poli rip"):
+				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(2)}}}, nil
+			default:
+				t.Errorf("should not execute row query when offset >= totalData, got: %s", query)
+				return &stubRows{cols: kunjunganColumns}, nil
+			}
+		})
+
+		repo := NewRepository(db)
+		filter := FilterAntreanDokter{
+			Tanggal: "2026-04-22,2026-04-22",
+			Page:    5,
+			Limit:   20,
+		}
+		items, total, err := repo.DaftarAntreanDokter(context.Background(), "DR001", filter)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if total != 5 || items == nil || len(items) != 0 {
+			t.Fatalf("expected empty non-nil slice and total=5, got len=%d total=%d nil=%v", len(items), total, items == nil)
+		}
+		if len(drv.getCalls()) != 2 {
+			t.Fatalf("expected only 2 COUNT queries, got %d calls", len(drv.getCalls()))
+		}
+	})
+
+	t.Run("Clamps branch innerLimit to branch counts <= totalData", func(t *testing.T) {
+		var nonRujukanLimit, rujukanLimit int64
+		db, _ := openStubRawatJalanDB(t, func(query string, args []driver.NamedValue) (driver.Rows, error) {
+			switch {
+			case strings.HasPrefix(query, "SELECT COUNT(*) FROM reg_periksa r"):
+				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(3)}}}, nil
+			case strings.HasPrefix(query, "SELECT COUNT(*) FROM rujukan_internal_poli rip"):
+				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(2)}}}, nil
+			case strings.Contains(query, "ON page_r.no_rawat = r.no_rawat"):
+				nonRujukanLimit, _ = args[len(args)-2].Value.(int64)
+				return &stubRows{
+					cols: kunjunganColumns,
+					data: [][]driver.Value{
+						sampleKunjunganRow("2026/04/22/000001", "2026-04-22", "08:00:00", "A", "BPJS", "Bukan Rujukan", "", ""),
+					},
+				}, nil
+			case strings.Contains(query, "ON page_rip.no_rawat = rip.no_rawat"):
+				rujukanLimit, _ = args[len(args)-2].Value.(int64)
+				return &stubRows{
+					cols: kunjunganColumns,
+					data: [][]driver.Value{
+						sampleKunjunganRow("2026/04/22/000002", "2026-04-22", "08:10:00", "B", "BPJS", "Rujukan", "INT", "DR001"),
+					},
+				}, nil
+			default:
+				return &stubRows{cols: kunjunganColumns}, nil
+			}
+		})
+
+		repo := NewRepository(db)
+		filter := FilterAntreanDokter{
+			Tanggal: "2026-04-22,2026-04-22",
+			Page:    1,
+			Limit:   20,
+		}
+		if _, total, err := repo.DaftarAntreanDokter(context.Background(), "DR001", filter); err != nil || total != 5 {
+			t.Fatalf("unexpected result: total=%d err=%v", total, err)
+		}
+		if nonRujukanLimit != 3 || rujukanLimit != 2 {
+			t.Errorf("expected clamped limits (nonRujukan=3, rujukan=2), got (%d, %d)", nonRujukanLimit, rujukanLimit)
+		}
+	})
 }

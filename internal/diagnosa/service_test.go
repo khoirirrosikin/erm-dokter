@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,6 +165,14 @@ type mockRawatJalanService struct {
 	getWaktuRegistrasiFunc     func(ctx context.Context, noRawat string) (string, string, bool, error)
 	getInfoRegistrasiFunc      func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
 	detailKunjunganFunc        func(ctx context.Context, noRawat, kdDokter string) (*rawatjalan.KunjunganRawatJalan, error)
+	cekAksesKunjunganFunc      func(ctx context.Context, noRawat, kdDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat, kdDokter string) (bool, bool, error) {
+	if m.cekAksesKunjunganFunc != nil {
+		return m.cekAksesKunjunganFunc(ctx, noRawat, kdDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) RiwayatKunjunganPasien(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error) {
@@ -458,7 +467,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		req := diagnosa.TambahDiagnosaRequest{
 			Kode: "I63.9",
 		}
-		res, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		res, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		if err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
@@ -496,7 +505,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(repo, rj, &mockRawatInapService{}, &mockMasterService{})
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "I10"}
-		res, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		res, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		if err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
@@ -514,7 +523,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, &mockRawatJalanService{}, &mockRawatInapService{}, mst)
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "INVALID"}
-		_, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
@@ -530,7 +539,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "I63.9"}
-		_, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		var bErr *apperror.BusinessError
 		if !errors.As(err, &bErr) {
 			t.Fatalf("Expected BusinessError, got %v", err)
@@ -547,7 +556,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{})
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "I63.9"}
-		_, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		var fErr *apperror.ForbiddenError
 		if !errors.As(err, &fErr) {
 			t.Fatalf("Expected ForbiddenError, got %v", err)
@@ -563,7 +572,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, &mockRawatJalanService{}, ri, &mockMasterService{})
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "I63.9"}
-		_, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatInap, req)
+		_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatInap, req)
 		var bErr *apperror.BusinessError
 		if !errors.As(err, &bErr) {
 			t.Fatalf("Expected BusinessError, got %v", err)
@@ -579,7 +588,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, &mockRawatJalanService{}, ri, &mockMasterService{})
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "I63.9"}
-		_, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatInap, req)
+		_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatInap, req)
 		var bErr *apperror.BusinessError
 		if !errors.As(err, &bErr) {
 			t.Fatalf("Expected BusinessError, got %v", err)
@@ -595,7 +604,7 @@ func TestTambahDiagnosa(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, &mockRawatJalanService{}, ri, &mockMasterService{})
 
 		req := diagnosa.TambahDiagnosaRequest{Kode: "I63.9"}
-		res, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatInap, req)
+		res, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatInap, req)
 		if err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
@@ -624,7 +633,7 @@ func TestUpdateDiagnosa(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		err := svc.UpdateDiagnosa(context.Background(), id, diagnosa.UpdateDiagnosaRequest{
+		err := svc.UpdateDiagnosa(context.Background(), "D001", id, diagnosa.UpdateDiagnosaRequest{
 			Prioritas:      &prio,
 			StatusPenyakit: "Lama",
 		})
@@ -641,7 +650,7 @@ func TestUpdateDiagnosa(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		err := svc.UpdateDiagnosa(context.Background(), id, diagnosa.UpdateDiagnosaRequest{})
+		err := svc.UpdateDiagnosa(context.Background(), "D001", id, diagnosa.UpdateDiagnosaRequest{})
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
@@ -664,7 +673,7 @@ func TestHapusDiagnosa(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		if err := svc.HapusDiagnosa(context.Background(), id); err != nil {
+		if err := svc.HapusDiagnosa(context.Background(), "D001", id); err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
 	})
@@ -677,7 +686,7 @@ func TestHapusDiagnosa(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		err := svc.HapusDiagnosa(context.Background(), id)
+		err := svc.HapusDiagnosa(context.Background(), "D001", id)
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
@@ -703,7 +712,7 @@ func TestReorderDiagnosa(t *testing.T) {
 				{Kode: "I10", Prioritas: 2},
 			},
 		}
-		if err := svc.ReorderDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req); err != nil {
+		if err := svc.ReorderDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req); err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
 	})
@@ -719,10 +728,27 @@ func TestReorderDiagnosa(t *testing.T) {
 		req := diagnosa.ReorderRequest{
 			Items: []diagnosa.ReorderItemRequest{{Kode: "I63.9", Prioritas: 1}},
 		}
-		err := svc.ReorderDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		err := svc.ReorderDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
+		}
+	})
+
+	t.Run("Reorder tidak lengkap dipetakan ke ValidationError", func(t *testing.T) {
+		repo := &mockRepository{
+			reorderDiagnosaFunc: func(ctx context.Context, noRawat string, status shared.StatusLanjut, items []diagnosa.ReorderItemRequest) error {
+				return diagnosa.ErrReorderTidakLengkap
+			},
+		}
+		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
+
+		err := svc.ReorderDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.ReorderRequest{
+			Items: []diagnosa.ReorderItemRequest{{Kode: "I63.9", Prioritas: 1}},
+		})
+		var valErr apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr["items"] == "" {
+			t.Fatalf("Expected ValidationError on items, got %T (%v)", err, err)
 		}
 	})
 }
@@ -743,7 +769,7 @@ func TestTambahProsedur(t *testing.T) {
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
 		req := diagnosa.TambahProsedurRequest{Kode: "87.03"}
-		res, err := svc.TambahProsedur(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		res, err := svc.TambahProsedur(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		if err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
@@ -761,7 +787,7 @@ func TestTambahProsedur(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, &mockRawatJalanService{}, &mockRawatInapService{}, mst)
 
 		req := diagnosa.TambahProsedurRequest{Kode: "INVALID"}
-		_, err := svc.TambahProsedur(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		_, err := svc.TambahProsedur(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
@@ -777,7 +803,7 @@ func TestTambahProsedur(t *testing.T) {
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
 		req := diagnosa.TambahProsedurRequest{Kode: "87.03"}
-		_, err := svc.TambahProsedur(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
+		_, err := svc.TambahProsedur(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req)
 		var bErr *apperror.BusinessError
 		if !errors.As(err, &bErr) {
 			t.Fatalf("Expected BusinessError, got %v", err)
@@ -804,7 +830,7 @@ func TestUpdateProsedur(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		err := svc.UpdateProsedur(context.Background(), id, diagnosa.UpdateProsedurRequest{Prioritas: &prio})
+		err := svc.UpdateProsedur(context.Background(), "D001", id, diagnosa.UpdateProsedurRequest{Prioritas: &prio})
 		if err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
@@ -819,7 +845,7 @@ func TestUpdateProsedur(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		err := svc.UpdateProsedur(context.Background(), id, diagnosa.UpdateProsedurRequest{Prioritas: &prio})
+		err := svc.UpdateProsedur(context.Background(), "D001", id, diagnosa.UpdateProsedurRequest{Prioritas: &prio})
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
@@ -842,7 +868,7 @@ func TestHapusProsedur(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		if err := svc.HapusProsedur(context.Background(), id); err != nil {
+		if err := svc.HapusProsedur(context.Background(), "D001", id); err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
 	})
@@ -855,7 +881,7 @@ func TestHapusProsedur(t *testing.T) {
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		err := svc.HapusProsedur(context.Background(), id)
+		err := svc.HapusProsedur(context.Background(), "D001", id)
 		var notFound *apperror.NotFoundError
 		if !errors.As(err, &notFound) {
 			t.Fatalf("Expected NotFoundError, got %v", err)
@@ -881,7 +907,7 @@ func TestReorderProsedur(t *testing.T) {
 				{Kode: "89.52", Prioritas: 2},
 			},
 		}
-		if err := svc.ReorderProsedur(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, req); err != nil {
+		if err := svc.ReorderProsedur(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, req); err != nil {
 			t.Fatalf("Expected nil err, got %v", err)
 		}
 	})
@@ -932,7 +958,7 @@ func TestSimulasiEklaim(t *testing.T) {
 			Prosedur: []string{"88.72"},
 		}
 
-		res, err := svc.SimulasiEklaim(context.Background(), "2026/09/18/000001", shared.StatusLanjutRawatJalan, req)
+		res, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/09/18/000001", shared.StatusLanjutRawatJalan, req)
 		if err != nil {
 			t.Fatalf("Expected nil error, got %v", err)
 		}
@@ -996,7 +1022,7 @@ func TestSimulasiEklaim(t *testing.T) {
 
 		req := diagnosa.SimulasiEklaimRequest{}
 
-		res, err := svc.SimulasiEklaim(context.Background(), "2026/09/18/000001", shared.StatusLanjutRawatJalan, req)
+		res, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/09/18/000001", shared.StatusLanjutRawatJalan, req)
 		if err != nil {
 			t.Fatalf("Expected nil error, got %v", err)
 		}
@@ -1024,7 +1050,7 @@ func TestSimulasiEklaim(t *testing.T) {
 
 		svc := setupTestService(repo, rj, &mockRawatInapService{}, &mockMasterService{})
 
-		_, err := svc.SimulasiEklaim(context.Background(), "2026/09/18/000001", shared.StatusLanjutRawatJalan, diagnosa.SimulasiEklaimRequest{})
+		_, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/09/18/000001", shared.StatusLanjutRawatJalan, diagnosa.SimulasiEklaimRequest{})
 		if err == nil {
 			t.Fatal("Expected error for empty diagnoses, got nil")
 		}
@@ -1057,7 +1083,7 @@ func TestSimulasiEklaim(t *testing.T) {
 			Diagnosa: []string{"I50.9"},
 		}
 
-		_, err := svc.SimulasiEklaim(context.Background(), "2026/09/18/000001", shared.StatusLanjutRawatJalan, req)
+		_, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/09/18/000001", shared.StatusLanjutRawatJalan, req)
 		if err == nil {
 			t.Fatal("Expected error when eklaim fails, got nil")
 		}
@@ -1083,7 +1109,7 @@ func TestSimulasiEklaim(t *testing.T) {
 			},
 		}
 		svc := setupTestService(&mockRepository{}, rj, ri, &mockMasterService{})
-		_, err := svc.SimulasiEklaim(context.Background(), "2026/09/18/000001", shared.StatusLanjutRawatInap, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I50.9"}})
+		_, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/09/18/000001", shared.StatusLanjutRawatInap, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I50.9"}})
 		var bErr *apperror.BusinessError
 		if !errors.As(err, &bErr) {
 			t.Fatalf("Expected BusinessError for ranap without kamar_inap, got %v", err)
@@ -1122,7 +1148,7 @@ func TestSimulasiEklaim(t *testing.T) {
 		}
 
 		svc := setupTestServiceWithEklaim(&mockRepository{}, rj, ri, &mockMasterService{}, mockEk)
-		if _, err := svc.SimulasiEklaim(context.Background(), "2026/09/18/000001", shared.StatusLanjutRawatInap, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I50.9"}}); err != nil {
+		if _, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/09/18/000001", shared.StatusLanjutRawatInap, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I50.9"}}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if gotTglMasuk != regDate || gotTglPulang != today {
@@ -1131,7 +1157,7 @@ func TestSimulasiEklaim(t *testing.T) {
 
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := svc.SimulasiEklaim(canceledCtx, "2026/09/18/000001", shared.StatusLanjutRawatInap, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I50.9"}}); err == nil {
+		if _, err := svc.SimulasiEklaim(canceledCtx, "D001", "2026/09/18/000001", shared.StatusLanjutRawatInap, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I50.9"}}); err == nil {
 			t.Fatal("expected canceled context to fail SimulasiEklaim")
 		}
 	})
@@ -1158,7 +1184,7 @@ func TestTambahDiagnosa_PostCheckoutRanapGraceWindow(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, rj, ri, &mockMasterService{})
 
 		for _, st := range []shared.StatusLanjut{shared.StatusLanjutRawatInap, shared.StatusLanjutRawatJalan} {
-			if _, err := svc.TambahDiagnosa(context.Background(), "2026/09/10/000001", st, diagnosa.TambahDiagnosaRequest{Kode: "I10"}); err != nil {
+			if _, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/10/000001", st, diagnosa.TambahDiagnosaRequest{Kode: "I10"}); err != nil {
 				t.Fatalf("expected allowed for %s within +48h post-checkout, got %v", st, err)
 			}
 		}
@@ -1177,7 +1203,7 @@ func TestTambahDiagnosa_PostCheckoutRanapGraceWindow(t *testing.T) {
 		svc := setupTestService(&mockRepository{}, rj, ri, &mockMasterService{})
 
 		for _, st := range []shared.StatusLanjut{shared.StatusLanjutRawatInap, shared.StatusLanjutRawatJalan} {
-			_, err := svc.TambahDiagnosa(context.Background(), "2026/09/10/000001", st, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
+			_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/10/000001", st, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
 			var fErr *apperror.ForbiddenError
 			if !errors.As(err, &fErr) {
 				t.Fatalf("expected ForbiddenError for %s > 48h post-checkout, got %v", st, err)
@@ -1199,7 +1225,7 @@ func TestTambahDiagnosaDanProsedur_DuplicateEntry1062AndMaxPrioritas(t *testing.
 			},
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
-		_, err := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
+		_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
 		var bizErr *apperror.BusinessError
 		if !errors.As(err, &bizErr) {
 			t.Fatalf("expected *apperror.BusinessError on MySQL 1062, got %T (%v)", err, err)
@@ -1216,7 +1242,7 @@ func TestTambahDiagnosaDanProsedur_DuplicateEntry1062AndMaxPrioritas(t *testing.
 			},
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
-		_, err := svc.TambahProsedur(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahProsedurRequest{Kode: "87.03"})
+		_, err := svc.TambahProsedur(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahProsedurRequest{Kode: "87.03"})
 		var bizErr *apperror.BusinessError
 		if !errors.As(err, &bizErr) {
 			t.Fatalf("expected *apperror.BusinessError on MySQL 1062, got %T (%v)", err, err)
@@ -1234,13 +1260,13 @@ func TestTambahDiagnosaDanProsedur_DuplicateEntry1062AndMaxPrioritas(t *testing.
 		}
 		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{}, &mockMasterService{})
 
-		_, errDiag := svc.TambahDiagnosa(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
+		_, errDiag := svc.TambahDiagnosa(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
 		var bizDiag *apperror.BusinessError
 		if !errors.As(errDiag, &bizDiag) {
 			t.Fatalf("expected BusinessError when diagnosa max prioritas is 127, got %v", errDiag)
 		}
 
-		_, errPros := svc.TambahProsedur(context.Background(), "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahProsedurRequest{Kode: "87.03"})
+		_, errPros := svc.TambahProsedur(context.Background(), "D001", "2026/09/17/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahProsedurRequest{Kode: "87.03"})
 		var bizPros *apperror.BusinessError
 		if !errors.As(errPros, &bizPros) {
 			t.Fatalf("expected BusinessError when prosedur max prioritas is 127, got %v", errPros)
@@ -1261,9 +1287,157 @@ func TestTambahDiagnosa_RejectsBatalVisit(t *testing.T) {
 	}
 	svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{})
 
-	_, err := svc.TambahDiagnosa(context.Background(), "2026/11/16/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
+	_, err := svc.TambahDiagnosa(context.Background(), "D001", "2026/11/16/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"})
 	var bizErr *apperror.BusinessError
 	if !errors.As(err, &bizErr) {
 		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
 	}
+}
+
+func TestOtorisasiDokter_RalanVsRanapDanSimulasiEklaim(t *testing.T) {
+	now := time.Now().Add(-15 * time.Minute)
+
+	t.Run("Ralan menolak dokter tidak berwenang (403) baik mutasi maupun SimulasiEklaim, tetapi mengizinkan konsulen rujukan", func(t *testing.T) {
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "D001",
+					StatusPemeriksaan: "Belum",
+				}, nil
+			},
+			detailKunjunganFunc: func(ctx context.Context, noRawat, kdDokter string) (*rawatjalan.KunjunganRawatJalan, error) {
+				return &rawatjalan.KunjunganRawatJalan{
+					NoRawat:           noRawat,
+					TanggalRegistrasi: "2024-01-10",
+					KodeDokterAsal:    "D001",
+					StatusPemeriksaan: rawatjalan.StatusSudah,
+					StatusLanjut:      shared.StatusLanjutRawatJalan,
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, noRawat, kdDokter string) (bool, bool, error) {
+				return true, kdDokter == "D002", nil
+			},
+		}
+		svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{})
+
+		var forbidden *apperror.ForbiddenError
+		if _, err := svc.TambahDiagnosa(context.Background(), "D999", "2026/11/26/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"}); !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError for unauthorized doctor on Ralan mutation, got %T (%v)", err, err)
+		}
+		if _, err := svc.SimulasiEklaim(context.Background(), "D999", "2026/11/26/000001", shared.StatusLanjutRawatJalan, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I10"}}); !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError for unauthorized doctor on Ralan SimulasiEklaim, got %T (%v)", err, err)
+		}
+
+		if _, err := svc.TambahDiagnosa(context.Background(), "D002", "2026/11/26/000001", shared.StatusLanjutRawatJalan, diagnosa.TambahDiagnosaRequest{Kode: "I10"}); err != nil {
+			t.Fatalf("expected consultant doctor D002 to be allowed on Ralan mutation, got %v", err)
+		}
+		if _, err := svc.SimulasiEklaim(context.Background(), "D002", "2026/11/26/000001", shared.StatusLanjutRawatJalan, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I10"}}); err != nil {
+			t.Fatalf("expected consultant doctor D002 to run historical SimulasiEklaim without maxEditJam limit, got %v", err)
+		}
+	})
+
+	t.Run("Ranap mengizinkan dokter jaga/rawat bersama selama pasien terdaftar kamar_inap", func(t *testing.T) {
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "D001",
+					StatusPemeriksaan: "Dirawat",
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, noRawat, kdDokter string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+		ri := &mockRawatInapService{
+			cekStatusKamarInapFunc: func(ctx context.Context, noRawat string) (bool, bool, error) {
+				return true, true, nil
+			},
+		}
+		svc := setupTestService(&mockRepository{}, rj, ri, &mockMasterService{})
+
+		if _, err := svc.TambahDiagnosa(context.Background(), "D888", "2026/11/26/000001", shared.StatusLanjutRawatInap, diagnosa.TambahDiagnosaRequest{Kode: "I10"}); err != nil {
+			t.Fatalf("expected ward doctor D888 allowed on active Ranap visit, got %v", err)
+		}
+	})
+}
+
+func TestSimulasiEklaim_RandomSEPAndErrorSanitization(t *testing.T) {
+	rj := &mockRawatJalanService{
+		detailKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.KunjunganRawatJalan, error) {
+			return &rawatjalan.KunjunganRawatJalan{
+				NoRawat:           noRawat,
+				TanggalRegistrasi: "2026-12-28",
+				KodeDokterAsal:    "D001",
+				StatusLanjut:      shared.StatusLanjutRawatJalan,
+			}, nil
+		},
+	}
+
+	t.Run("NomorSEP unik acak per simulasi dengan panjang <= 28 karakter", func(t *testing.T) {
+		var seps []string
+		mockEk := &mockEklaimClient{
+			simulasiGrouperFunc: func(ctx context.Context, param eklaim.ParameterSimulasi) (*eklaim.HasilSimulasi, error) {
+				seps = append(seps, param.NomorSEP)
+				return &eklaim.HasilSimulasi{KodeCBG: "Q-5-44-0", Tarif: 150000}, nil
+			},
+		}
+		svc := setupTestServiceWithEklaim(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{}, mockEk)
+		req := diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I10"}}
+
+		for i := 0; i < 2; i++ {
+			if _, err := svc.SimulasiEklaim(context.Background(), "D001", "2026/12/28/127221", shared.StatusLanjutRawatJalan, req); err != nil {
+				t.Fatalf("run %d failed: %v", i, err)
+			}
+		}
+		if len(seps) != 2 {
+			t.Fatalf("expected 2 SEP calls, got %d", len(seps))
+		}
+		for _, sep := range seps {
+			if !strings.HasPrefix(sep, "SIM-2026-12-28-127221-") {
+				t.Errorf("unexpected SEP prefix: %q", sep)
+			}
+			if len(sep) > 28 {
+				t.Errorf("expected SEP length <= 28, got %d (%q)", len(sep), sep)
+			}
+		}
+		if seps[0] == seps[1] {
+			t.Errorf("expected random distinct SEP per simulation, both were %q", seps[0])
+		}
+	})
+
+	t.Run("UpstreamError diteruskan sebagai pesan penolakan bisnis, error teknis disanitasi", func(t *testing.T) {
+		mockEkUpstream := &mockEklaimClient{
+			simulasiGrouperFunc: func(ctx context.Context, param eklaim.ParameterSimulasi) (*eklaim.HasilSimulasi, error) {
+				return nil, &eklaim.UpstreamError{Method: "grouper", Message: "Kode ICD-10 tidak dikenal"}
+			},
+		}
+		svcUpstream := setupTestServiceWithEklaim(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{}, mockEkUpstream)
+		_, err := svcUpstream.SimulasiEklaim(context.Background(), "D001", "2026/12/28/127221", shared.StatusLanjutRawatJalan, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I10"}})
+		var bizErr *apperror.BusinessError
+		if !errors.As(err, &bizErr) || !strings.Contains(bizErr.Message, "Kode ICD-10 tidak dikenal") {
+			t.Fatalf("expected BusinessError exposing upstream clinical message, got %v", err)
+		}
+
+		mockEkTech := &mockEklaimClient{
+			simulasiGrouperFunc: func(ctx context.Context, param eklaim.ParameterSimulasi) (*eklaim.HasilSimulasi, error) {
+				return nil, errors.New("Post http://192.168.30.99/e-klaim/ws.php: dial tcp 192.168.30.99:80: i/o timeout")
+			},
+		}
+		svcTech := setupTestServiceWithEklaim(&mockRepository{}, rj, &mockRawatInapService{}, &mockMasterService{}, mockEkTech)
+		_, err = svcTech.SimulasiEklaim(context.Background(), "D001", "2026/12/28/127221", shared.StatusLanjutRawatJalan, diagnosa.SimulasiEklaimRequest{Diagnosa: []string{"I10"}})
+		var techBizErr *apperror.BusinessError
+		if !errors.As(err, &techBizErr) {
+			t.Fatalf("expected BusinessError, got %v", err)
+		}
+		if strings.Contains(techBizErr.Message, "192.168.30.99") || strings.Contains(techBizErr.Message, "dial tcp") {
+			t.Errorf("internal IP/error leaked to client: %q", techBizErr.Message)
+		}
+		if techBizErr.Message != "Gagal terhubung ke layanan E-Klaim, silakan coba beberapa saat lagi" {
+			t.Errorf("unexpected sanitized message: %q", techBizErr.Message)
+		}
+	})
 }

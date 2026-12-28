@@ -123,3 +123,50 @@ func TestSimpanPemeriksaanRequest_ValidationAndSanitization(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdatePemeriksaanRequest_Bug35_OmitsWaktuAndClockSkew(t *testing.T) {
+	reqUpdate := pemeriksaan.UpdatePemeriksaanRequest{
+		DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+			Kesadaran:           pemeriksaan.KesadaranComposMentis,
+			Keluhan:             "Keluhan",
+			Pemeriksaan:         "Pemeriksaan",
+			Penilaian:           "Penilaian",
+			RencanaTindakLanjut: "RTL",
+			Instruksi:           "Instruksi",
+			Evaluasi:            "Evaluasi",
+		},
+	}
+	reqUpdate.Sanitize()
+	if reqUpdate.TanggalPemeriksaan != "" || reqUpdate.JamPemeriksaan != "" {
+		t.Fatalf("expected empty tanggal/jam on UpdatePemeriksaanRequest.Sanitize(), got %q %q", reqUpdate.TanggalPemeriksaan, reqUpdate.JamPemeriksaan)
+	}
+	if errs := reqUpdate.Validate(); errs != nil {
+		t.Fatalf("expected nil validation errors when tanggal/jam omitted on UpdatePemeriksaanRequest, got %+v", errs)
+	}
+
+	skewOK := time.Now().Add(3 * time.Minute)
+	reqPost := pemeriksaan.SimpanPemeriksaanRequest{
+		NoRawat: "2026/09/03/000001",
+		DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+			TanggalPemeriksaan:  skewOK.Format("2006-01-02"),
+			JamPemeriksaan:      skewOK.Format("15:04:05"),
+			Kesadaran:           pemeriksaan.KesadaranComposMentis,
+			Keluhan:             "Keluhan",
+			Pemeriksaan:         "Pemeriksaan",
+			Penilaian:           "Penilaian",
+			RencanaTindakLanjut: "RTL",
+			Instruksi:           "Instruksi",
+			Evaluasi:            "Evaluasi",
+		},
+	}
+	if errs := reqPost.Validate(); errs != nil {
+		t.Fatalf("expected +3m within clock-skew tolerance to pass, got %+v", errs)
+	}
+
+	skewTooFar := time.Now().Add(10 * time.Minute)
+	reqPost.TanggalPemeriksaan = skewTooFar.Format("2006-01-02")
+	reqPost.JamPemeriksaan = skewTooFar.Format("15:04:05")
+	if errs := reqPost.Validate(); errs == nil || errs["tanggal_pemeriksaan"] == "" {
+		t.Fatalf("expected +10m beyond clock-skew tolerance to fail, got %+v", errs)
+	}
+}

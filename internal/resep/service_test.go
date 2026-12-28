@@ -2238,3 +2238,110 @@ func TestUpdateAndHapusResep_ConcurrentPharmacyRaceAndFK1451(t *testing.T) {
 		}
 	})
 }
+
+func TestResep_Bug35_PutPreservesTimestampAndPostAutoClampsPostKRS(t *testing.T) {
+	now := time.Now()
+	oldReg := now.Add(-5 * 24 * time.Hour)
+	checkout := now.Add(-12 * time.Hour)
+	noRawat := "2026/11/20/000001"
+	noResep := "202611200001"
+
+	rj := &mockRawatJalanService{
+		getWaktuRegistrasiFunc: func(ctx context.Context, _ string) (string, string, bool, error) {
+			return oldReg.Format("2006-01-02"), oldReg.Format("15:04:05"), true, nil
+		},
+	}
+	ri := &mockRawatInapService{
+		cekStatusKamarInapFunc: func(ctx context.Context, _ string) (bool, bool, error) {
+			return false, true, nil
+		},
+		getWaktuKeluarTerakhirFunc: func(ctx context.Context, _ string) (string, string, error) {
+			return checkout.Format("2006-01-02"), checkout.Format("15:04:05"), nil
+		},
+	}
+
+	t.Run("PUT tanpa tanggal dan jam saat masa tenggang pasca-KRS mempertahankan waktu historis", func(t *testing.T) {
+		histTime := checkout.Add(-2 * time.Hour)
+		var capturedReq resep.SimpanResepRequest
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, _ string) (*resep.Resep, error) {
+				return &resep.Resep{
+					NoResep:          noResep,
+					NoRawat:          noRawat,
+					TanggalPeresepan: histTime.Format("2006-01-02"),
+					JamPeresepan:     histTime.Format("15:04:05"),
+					KodeDokter:       "DK001",
+					Status:           "ranap",
+					TanggalPerawatan: "0000-00-00",
+					JamPerawatan:     "00:00:00",
+				}, nil
+			},
+			updateResepFunc: func(ctx context.Context, _ string, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				capturedReq = req
+				return &resep.Resep{
+					NoResep:          noResep,
+					NoRawat:          noRawat,
+					TanggalPeresepan: histTime.Format("2006-01-02"),
+					JamPeresepan:     histTime.Format("15:04:05"),
+					KodeDokter:       "DK001",
+					Status:           "ranap",
+				}, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, ri, &mockObatService{}, 48, logger.New())
+		req := resep.SimpanResepRequest{
+			NoRawat: noRawat,
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: "enc-1", KodeObat: "OB001", Jumlah: 10}, AturanPakai: "2x1"},
+			},
+		}
+		req.SanitizeForUpdate()
+		req.ResepDokter[0].KodeObat = "OB001"
+
+		res, err := svc.UpdateResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatInap, req)
+		if err != nil {
+			t.Fatalf("expected UpdateResep post-KRS without timestamp to succeed, got %v", err)
+		}
+		if capturedReq.TanggalPeresepan != "" || capturedReq.JamPeresepan != "" {
+			t.Fatalf("expected empty tanggal/jam forwarded to repo.UpdateResep, got %q %q", capturedReq.TanggalPeresepan, capturedReq.JamPeresepan)
+		}
+		if res.TanggalPeresepan != histTime.Format("2006-01-02") {
+			t.Fatalf("expected preserved historical tanggal %s, got %s", histTime.Format("2006-01-02"), res.TanggalPeresepan)
+		}
+	})
+
+	t.Run("POST tanpa tanggal dan jam saat masa tenggang pasca-KRS otomatis clamp ke waktu keluar (Opsi B)", func(t *testing.T) {
+		var capturedReq resep.SimpanResepRequest
+		repo := &mockRepository{
+			simpanResepFunc: func(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				capturedReq = req
+				return &resep.Resep{
+					NoResep:          noResep,
+					NoRawat:          req.NoRawat,
+					TanggalPeresepan: req.TanggalPeresepan,
+					JamPeresepan:     req.JamPeresepan,
+					KodeDokter:       kodeDokter,
+					Status:           "ranap",
+				}, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, ri, &mockObatService{}, 48, logger.New())
+		req := resep.SimpanResepRequest{
+			NoRawat: noRawat,
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: "enc-1", Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		}
+		req.Sanitize()
+		req.ResepDokter[0].KodeObat = "OB001"
+
+		if _, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatInap, req); err != nil {
+			t.Fatalf("expected SimpanResep post-KRS with default timestamp to auto-clamp and succeed, got %v", err)
+		}
+		if capturedReq.TanggalPeresepan != checkout.Format("2006-01-02") || capturedReq.JamPeresepan != checkout.Format("15:04:05") {
+			t.Fatalf("expected clamped timestamp %s %s, got %s %s", checkout.Format("2006-01-02"), checkout.Format("15:04:05"), capturedReq.TanggalPeresepan, capturedReq.JamPeresepan)
+		}
+	})
+}

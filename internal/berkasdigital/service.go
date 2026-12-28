@@ -63,9 +63,6 @@ func ParseTokenPayload(decrypted string) (string, bool) {
 		rawURL := strings.TrimSpace(strings.TrimPrefix(decrypted, tokenPrefix))
 		return rawURL, rawURL != ""
 	}
-	if strings.HasPrefix(decrypted, "http://") || strings.HasPrefix(decrypted, "https://") {
-		return decrypted, true
-	}
 	return "", false
 }
 

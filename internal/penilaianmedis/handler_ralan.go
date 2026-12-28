@@ -1,12 +1,12 @@
 package penilaianmedis
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/crypto"
 	"erm-dokter/internal/pkg/response"
+	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
 )
 
@@ -61,8 +61,7 @@ func (h *Handler) SimpanPenilaianMedisRalan(w http.ResponseWriter, r *http.Reque
 	}
 
 	var req SimpanPenilaianMedisRalanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data penilaian medis tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data penilaian medis tidak valid") {
 		return
 	}
 
@@ -103,8 +102,7 @@ func (h *Handler) UpdatePenilaianMedisRalan(w http.ResponseWriter, r *http.Reque
 	}
 
 	var req UpdatePenilaianMedisRalanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data penilaian medis tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data penilaian medis tidak valid") {
 		return
 	}
 

@@ -1,7 +1,6 @@
 package resep
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -191,8 +190,7 @@ func (h *Handler) SimpanResep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SimpanResepRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data resep tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data resep tidak valid") {
 		return
 	}
 
@@ -258,8 +256,7 @@ func (h *Handler) UpdateResep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SimpanResepRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data resep tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data resep tidak valid") {
 		return
 	}
 
@@ -268,8 +265,8 @@ func (h *Handler) UpdateResep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req.Sanitize()
-	if errs := req.Validate(); errs != nil {
+	req.SanitizeForUpdate()
+	if errs := req.ValidateForUpdate(); errs != nil {
 		apperror.HandleError(w, errs)
 		return
 	}

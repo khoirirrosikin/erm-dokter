@@ -158,13 +158,14 @@ func TestConfig_Validate_Production_AllowedIPsRequired(t *testing.T) {
 		DBUser:           "root",
 		DBName:           "test_db",
 		JWTSecret:        "secret",
+		UserKey:          "user-key",
+		PasswordKey:      "pass-key",
 		EncryptionKey:    "01234567890123456789012345678901",
 		KodeDepoFarmasi:  []string{"DPRJ", "DPRI"},
+		KodeBerkasLabPA:  []string{"001"},
 		URLBerkasDigital: "http://localhost/berkas",
 		AllowedIPs:       nil,
 	}
-	os.Setenv("KODE_BERKAS_LAB_PA", "001")
-	defer os.Unsetenv("KODE_BERKAS_LAB_PA")
 
 	if err := cfg.Validate(); err == nil {
 		t.Errorf("Expected validation error in production when AllowedIPs is empty")
@@ -232,7 +233,10 @@ func TestConfigLoad_AndValidate_KodeDepoFarmasiRequired(t *testing.T) {
 		DBUser:           "root",
 		DBName:           "test_db",
 		JWTSecret:        "secret",
+		UserKey:          "user-key",
+		PasswordKey:      "pass-key",
 		EncryptionKey:    "01234567890123456789012345678901",
+		KodeBerkasLabPA:  []string{"001"},
 		URLBerkasDigital: "http://localhost/berkas",
 	}
 
@@ -248,6 +252,60 @@ func TestConfigLoad_AndValidate_KodeDepoFarmasiRequired(t *testing.T) {
 	baseCfg.KodeDepoFarmasi = []string{"DPRJ"}
 	if err := baseCfg.Validate(); err != nil {
 		t.Fatalf("expected Validate to pass when KodeDepoFarmasi is set, got %v", err)
+	}
+}
+
+func TestConfig_Validate_AppEnvUserKeyPasswordKeyAndLabPA(t *testing.T) {
+	newValid := func() *config.Config {
+		return &config.Config{
+			AppEnv:           "development",
+			DBHost:           "localhost",
+			DBUser:           "root",
+			DBName:           "test_db",
+			JWTSecret:        "secret",
+			UserKey:          "user-key",
+			PasswordKey:      "pass-key",
+			EncryptionKey:    "01234567890123456789012345678901",
+			KodeDepoFarmasi:  []string{"DPRJ"},
+			KodeBerkasLabPA:  []string{"001"},
+			URLBerkasDigital: "http://localhost/berkas",
+		}
+	}
+
+	for _, invalidEnv := range []string{"", "prod", "local", "dev"} {
+		cfg := newValid()
+		cfg.AppEnv = invalidEnv
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("expected error for invalid APP_ENV %q", invalidEnv)
+		}
+	}
+
+	for _, validEnv := range []string{"development", "staging", "test", " Staging "} {
+		cfg := newValid()
+		cfg.AppEnv = validEnv
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("expected valid APP_ENV %q to pass, got %v", validEnv, err)
+		}
+	}
+
+	cfgNoUserKey := newValid()
+	cfgNoUserKey.UserKey = ""
+	if err := cfgNoUserKey.Validate(); err == nil {
+		t.Error("expected error when UserKey is empty")
+	}
+
+	cfgNoPassKey := newValid()
+	cfgNoPassKey.PasswordKey = ""
+	if err := cfgNoPassKey.Validate(); err == nil {
+		t.Error("expected error when PasswordKey is empty")
+	}
+
+	os.Setenv("KODE_BERKAS_LAB_PA", "001")
+	defer os.Unsetenv("KODE_BERKAS_LAB_PA")
+	cfgNoLabPA := newValid()
+	cfgNoLabPA.KodeBerkasLabPA = []string{"  "}
+	if err := cfgNoLabPA.Validate(); err == nil {
+		t.Error("expected error when struct KodeBerkasLabPA has no non-empty entry, ignoring raw env")
 	}
 }
 

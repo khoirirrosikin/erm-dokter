@@ -1,7 +1,6 @@
 package rawatjalan
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -165,8 +164,8 @@ func (h *Handler) PanggilAntrean(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req PanggilAntreanRequest
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	if !shared.DecodeOptionalJSON(w, r, &req, "Format data panggil antrean tidak valid") {
+		return
 	}
 
 	kodeDokter, err := middleware.GetKodeDokter(r.Context())
@@ -198,8 +197,7 @@ func (h *Handler) UpdateStatusPasien(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdateStatusPasienRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data status tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data status tidak valid") {
 		return
 	}
 

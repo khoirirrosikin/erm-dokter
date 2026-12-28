@@ -191,7 +191,10 @@ type mockRawatInapService struct {
 	rawatinap.Service
 	isAktifRanap   bool
 	hasRecordKamar bool
+	tglKeluar      string
+	jamKeluar      string
 	err            error
+	waktuKeluarErr error
 }
 
 func (m *mockRawatInapService) CekStatusKamarInap(ctx context.Context, noRawat string) (bool, bool, error) {
@@ -199,6 +202,13 @@ func (m *mockRawatInapService) CekStatusKamarInap(ctx context.Context, noRawat s
 		return false, false, m.err
 	}
 	return m.isAktifRanap, m.hasRecordKamar, nil
+}
+
+func (m *mockRawatInapService) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (string, string, error) {
+	if m.waktuKeluarErr != nil {
+		return "", "", m.waktuKeluarErr
+	}
+	return m.tglKeluar, m.jamKeluar, nil
 }
 
 func setupTestService(repo *mockRepository, ralanSvc *mockRawatJalanService, ranapSvc *mockRawatInapService) resumepasien.Service {
@@ -593,7 +603,7 @@ func TestService_SimpanResumePasienRanap(t *testing.T) {
 			adaRanapResult: false,
 		}
 		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{hasRecordKamar: true}
+		ranapSvc := &mockRawatInapService{isAktifRanap: true, hasRecordKamar: true}
 		svc := setupTestService(repo, ralanSvc, ranapSvc)
 
 		res, err := svc.SimpanResumePasienRanap(context.Background(), "2026/09/07/000002", "DR01", validReq)
@@ -645,7 +655,7 @@ func TestService_SimpanResumePasienRanap(t *testing.T) {
 			adaRanapResult: true,
 		}
 		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{hasRecordKamar: true}
+		ranapSvc := &mockRawatInapService{isAktifRanap: true, hasRecordKamar: true}
 		svc := setupTestService(repo, ralanSvc, ranapSvc)
 
 		_, err := svc.SimpanResumePasienRanap(context.Background(), "2026/09/07/000002", "DR01", validReq)
@@ -681,7 +691,7 @@ func TestService_UpdateResumePasienRanap(t *testing.T) {
 			},
 		}
 		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{hasRecordKamar: true}
+		ranapSvc := &mockRawatInapService{isAktifRanap: true, hasRecordKamar: true}
 		svc := setupTestService(repo, ralanSvc, ranapSvc)
 
 		res, err := svc.UpdateResumePasienRanap(context.Background(), "DR01", "2026/09/07/000002", validUpdateReq)
@@ -736,7 +746,7 @@ func TestService_HapusResumePasienRanap(t *testing.T) {
 			},
 		}
 		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{hasRecordKamar: true}
+		ranapSvc := &mockRawatInapService{isAktifRanap: true, hasRecordKamar: true}
 		svc := setupTestService(repo, ralanSvc, ranapSvc)
 
 		err := svc.HapusResumePasienRanap(context.Background(), "DR01", "2026/09/07/000002")
@@ -836,7 +846,7 @@ func TestService_UpdateAndHapusResumePasien_ErrNoRowsMapsToNotFound(t *testing.T
 			updateRanapErr:  sql.ErrNoRows,
 		}
 		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{hasRecordKamar: true}
+		ranapSvc := &mockRawatInapService{isAktifRanap: true, hasRecordKamar: true}
 		svc := setupTestService(repo, ralanSvc, ranapSvc)
 
 		_, err := svc.UpdateResumePasienRanap(context.Background(), "DR01", "2026/09/07/000002", resumepasien.UpdateResumePasienRanapRequest{
@@ -863,7 +873,7 @@ func TestService_UpdateAndHapusResumePasien_ErrNoRowsMapsToNotFound(t *testing.T
 			hapusRanapErr:   sql.ErrNoRows,
 		}
 		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{hasRecordKamar: true}
+		ranapSvc := &mockRawatInapService{isAktifRanap: true, hasRecordKamar: true}
 		svc := setupTestService(repo, ralanSvc, ranapSvc)
 
 		err := svc.HapusResumePasienRanap(context.Background(), "DR01", "2026/09/07/000002")
@@ -921,13 +931,18 @@ func TestService_ResumePasienRanap_PostDischargeLock(t *testing.T) {
 		waktuPulang := time.Now().Add(-12 * time.Hour)
 		repo := &mockRepository{
 			detailRanapData: &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR01"},
-			infoKamarData: &resumepasien.InfoKamarInap{
-				TanggalKeluar: waktuPulang.Format("2006-01-02"),
-				JamKeluar:     waktuPulang.Format("15:04:05"),
-			},
 		}
-		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{isAktifRanap: false, hasRecordKamar: true}
+		ralanSvc := &mockRawatJalanService{
+			tglReg: waktuPulang.Add(-48 * time.Hour).Format("2006-01-02"),
+			jamReg: "08:00:00",
+			exists: true,
+		}
+		ranapSvc := &mockRawatInapService{
+			isAktifRanap:   false,
+			hasRecordKamar: true,
+			tglKeluar:      waktuPulang.Format("2006-01-02"),
+			jamKeluar:      waktuPulang.Format("15:04:05"),
+		}
 		svc := resumepasien.NewService(repo, ralanSvc, ranapSvc, 24, logger.New())
 
 		if _, err := svc.SimpanResumePasienRanap(context.Background(), noRawat, "DR01", simpanReq); err != nil {
@@ -945,13 +960,18 @@ func TestService_ResumePasienRanap_PostDischargeLock(t *testing.T) {
 		waktuPulang := time.Now().Add(-25 * time.Hour)
 		repo := &mockRepository{
 			detailRanapData: &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR01"},
-			infoKamarData: &resumepasien.InfoKamarInap{
-				TanggalKeluar: waktuPulang.Format("2006-01-02"),
-				JamKeluar:     waktuPulang.Format("15:04:05"),
-			},
 		}
-		ralanSvc := &mockRawatJalanService{exists: true}
-		ranapSvc := &mockRawatInapService{isAktifRanap: false, hasRecordKamar: true}
+		ralanSvc := &mockRawatJalanService{
+			tglReg: waktuPulang.Add(-48 * time.Hour).Format("2006-01-02"),
+			jamReg: "08:00:00",
+			exists: true,
+		}
+		ranapSvc := &mockRawatInapService{
+			isAktifRanap:   false,
+			hasRecordKamar: true,
+			tglKeluar:      waktuPulang.Format("2006-01-02"),
+			jamKeluar:      waktuPulang.Format("15:04:05"),
+		}
 		svc := resumepasien.NewService(repo, ralanSvc, ranapSvc, 24, logger.New())
 
 		assertForbidden := func(label string, err error) {
@@ -970,6 +990,56 @@ func TestService_ResumePasienRanap_PostDischargeLock(t *testing.T) {
 
 		err = svc.HapusResumePasienRanap(context.Background(), "DR01", noRawat)
 		assertForbidden("HapusResumePasienRanap", err)
+	})
+
+	t.Run("Sudah KRS namun tgl_keluar kosong ditolak fail-closed 400 BusinessError", func(t *testing.T) {
+		repo := &mockRepository{
+			detailRanapData: &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR01"},
+		}
+		ralanSvc := &mockRawatJalanService{exists: true}
+		ranapSvc := &mockRawatInapService{
+			isAktifRanap:   false,
+			hasRecordKamar: true,
+			tglKeluar:      "",
+			jamKeluar:      "",
+		}
+		svc := resumepasien.NewService(repo, ralanSvc, ranapSvc, 24, logger.New())
+
+		assertBiz := func(label string, err error) {
+			t.Helper()
+			var bizErr *apperror.BusinessError
+			if !errors.As(err, &bizErr) {
+				t.Fatalf("%s: expected *apperror.BusinessError when tgl_keluar empty, got %T (%v)", label, err, err)
+			}
+		}
+
+		_, err := svc.SimpanResumePasienRanap(context.Background(), noRawat, "DR01", simpanReq)
+		assertBiz("SimpanResumePasienRanap", err)
+
+		_, err = svc.UpdateResumePasienRanap(context.Background(), "DR01", noRawat, updateReq)
+		assertBiz("UpdateResumePasienRanap", err)
+
+		err = svc.HapusResumePasienRanap(context.Background(), "DR01", noRawat)
+		assertBiz("HapusResumePasienRanap", err)
+	})
+
+	t.Run("Sudah KRS dengan jam_keluar kosong dinormalisasi ke 23:59:59", func(t *testing.T) {
+		kemarin := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+		repo := &mockRepository{
+			detailRanapData: &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR01"},
+		}
+		ralanSvc := &mockRawatJalanService{exists: true}
+		ranapSvc := &mockRawatInapService{
+			isAktifRanap:   false,
+			hasRecordKamar: true,
+			tglKeluar:      kemarin,
+			jamKeluar:      "",
+		}
+		svc := resumepasien.NewService(repo, ralanSvc, ranapSvc, 24, logger.New())
+
+		if _, err := svc.SimpanResumePasienRanap(context.Background(), noRawat, "DR01", simpanReq); err != nil {
+			t.Fatalf("expected SimpanResumePasienRanap allowed when jam_keluar empty normalized to 23:59:59, got %v", err)
+		}
 	})
 }
 

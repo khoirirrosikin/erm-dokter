@@ -64,12 +64,35 @@ func TestDiagnosaProsedurRequests_PrioritasBounds(t *testing.T) {
 		}
 	})
 
-	t.Run("ReorderRequest batas prioritas 1..127", func(t *testing.T) {
+	t.Run("ReorderRequest prioritas rapat 1..N, batas 127, dan duplikasi case-insensitive", func(t *testing.T) {
 		okReq := diagnosa.ReorderRequest{
-			Items: []diagnosa.ReorderItemRequest{{Kode: "I10", Prioritas: 127}},
+			Items: []diagnosa.ReorderItemRequest{
+				{Kode: "I10", Prioritas: 2},
+				{Kode: "E11.9", Prioritas: 1},
+			},
 		}
 		if errs := okReq.Validate(); errs != nil {
-			t.Fatalf("expected prioritas 127 valid, got %v", errs)
+			t.Fatalf("expected contiguous 1..2 valid, got %v", errs)
+		}
+
+		gapReq := diagnosa.ReorderRequest{
+			Items: []diagnosa.ReorderItemRequest{
+				{Kode: "I10", Prioritas: 1},
+				{Kode: "E11.9", Prioritas: 3},
+			},
+		}
+		if errs := gapReq.Validate(); errs == nil || errs["items[1].prioritas"] == "" {
+			t.Fatalf("expected non-contiguous prioritas gap error, got %v", errs)
+		}
+
+		caseDupReq := diagnosa.ReorderRequest{
+			Items: []diagnosa.ReorderItemRequest{
+				{Kode: "i10", Prioritas: 1},
+				{Kode: "I10", Prioritas: 2},
+			},
+		}
+		if errs := caseDupReq.Validate(); errs == nil || errs["items[1]"] == "" {
+			t.Fatalf("expected case-insensitive duplicate kode error, got %v", errs)
 		}
 
 		overReq := diagnosa.ReorderRequest{

@@ -32,11 +32,12 @@ type Service interface {
 }
 
 type service struct {
-	repo           Repository
-	log            *logger.Logger
-	maxEditJam     int
-	urlAntreanPoli string
-	httpClient     *http.Client
+	repo                   Repository
+	log                    *logger.Logger
+	maxEditJam             int
+	kodePenjaminKunciBayar []string
+	urlAntreanPoli         string
+	httpClient             *http.Client
 }
 
 func NewService(repo Repository, log *logger.Logger, urlAntreanPoli ...string) Service {
@@ -44,18 +45,23 @@ func NewService(repo Repository, log *logger.Logger, urlAntreanPoli ...string) S
 }
 
 func NewServiceWithMaxEditJam(repo Repository, log *logger.Logger, maxEditJam int, urlAntreanPoli ...string) Service {
-	if maxEditJam <= 0 {
-		maxEditJam = 48
-	}
 	var antreanURL string
 	if len(urlAntreanPoli) > 0 {
 		antreanURL = strings.TrimSpace(urlAntreanPoli[0])
 	}
+	return NewServiceWithConfig(repo, log, maxEditJam, antreanURL)
+}
+
+func NewServiceWithConfig(repo Repository, log *logger.Logger, maxEditJam int, urlAntreanPoli string, kodePenjaminKunciBayar ...string) Service {
+	if maxEditJam <= 0 {
+		maxEditJam = 48
+	}
 	return &service{
-		repo:           repo,
-		log:            log,
-		maxEditJam:     maxEditJam,
-		urlAntreanPoli: antreanURL,
+		repo:                   repo,
+		log:                    log,
+		maxEditJam:             maxEditJam,
+		kodePenjaminKunciBayar: shared.NormalizeKodePenjaminKunciBayar(kodePenjaminKunciBayar),
+		urlAntreanPoli:         strings.TrimSpace(urlAntreanPoli),
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -130,7 +136,15 @@ func (s *service) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDok
 	if noRawat == "" {
 		return false, false, apperror.NewBusinessError("Nomor rawat wajib diisi")
 	}
-	return s.repo.CekAksesKunjungan(ctx, noRawat, strings.TrimSpace(kodeDokter))
+	cleanDokter := strings.TrimSpace(kodeDokter)
+	exists, authorized, err := s.repo.CekAksesKunjungan(ctx, noRawat, cleanDokter)
+	if err != nil {
+		return false, false, err
+	}
+	if cleanDokter == "" {
+		return exists, false, nil
+	}
+	return exists, authorized, nil
 }
 
 func (s *service) DaftarStatusPemeriksaan(ctx context.Context) []OpsiReferensi {
@@ -291,6 +305,51 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 	}, nil
 }
 
+func validasiTransaksiAktifUntukBatal(ringkasan *RingkasanTransaksiKunjungan) error {
+	if ringkasan == nil {
+		return nil
+	}
+	switch {
+	case ringkasan.HasRujukanInternal:
+		return apperror.NewBusinessError("Kunjungan sudah memiliki rujukan internal aktif, status pemeriksaan tidak dapat dibatalkan")
+	case ringkasan.HasResep:
+		return apperror.NewBusinessError("Kunjungan sudah memiliki resep obat, status pemeriksaan tidak dapat dibatalkan")
+	case ringkasan.HasRadiologi:
+		return apperror.NewBusinessError("Kunjungan sudah memiliki permintaan atau pemeriksaan radiologi, status pemeriksaan tidak dapat dibatalkan")
+	case ringkasan.HasLab:
+		return apperror.NewBusinessError("Kunjungan sudah memiliki permintaan atau pemeriksaan laboratorium, status pemeriksaan tidak dapat dibatalkan")
+	default:
+		return nil
+	}
+}
+
+func (s *service) resolveGagalBatalKunjungan(ctx context.Context, noRawat, kodeDokter string) error {
+	infoTerbaru, errInfo := s.repo.GetInfoUpdateStatusKunjungan(ctx, noRawat, kodeDokter)
+	if errInfo == nil {
+		if infoTerbaru == nil {
+			return apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
+		}
+		if shared.IsPenjaminTerkunciSudahBayar(infoTerbaru.StatusBayar, infoTerbaru.KodePenjamin, s.kodePenjaminKunciBayar) {
+			return apperror.NewForbiddenError(shared.PesanTerkunciSudahBayar(infoTerbaru.KodePenjamin, "status pemeriksaan", "diubah"))
+		}
+		if strings.EqualFold(strings.TrimSpace(infoTerbaru.StatusBayar), string(StatusBayarSudah)) {
+			return apperror.NewForbiddenError("Tagihan kunjungan sudah dibayar, status pemeriksaan tidak dapat dibatalkan")
+		}
+		if strings.EqualFold(strings.TrimSpace(infoTerbaru.StatusLanjut), string(shared.StatusLanjutRawatInap)) || infoTerbaru.HasKamarInap {
+			return apperror.NewBusinessError("Pasien sudah masuk rawat inap, status pemeriksaan kunjungan tidak dapat dibatalkan")
+		}
+	}
+
+	ringkasanTerbaru, errTx := s.repo.CekTransaksiAktifKunjungan(ctx, noRawat)
+	if errTx == nil {
+		if errBatal := validasiTransaksiAktifUntukBatal(ringkasanTerbaru); errBatal != nil {
+			return errBatal
+		}
+	}
+
+	return apperror.NewBusinessError("Status pemeriksaan kunjungan tidak dapat dibatalkan karena kunjungan sudah memiliki transaksi aktif atau perubahan status paralel")
+}
+
 func (s *service) UpdateStatusPasien(ctx context.Context, noRawat string, kodeDokter string, req UpdateStatusPasienRequest) (*HasilUpdateStatusPasien, error) {
 	noRawat = strings.TrimSpace(noRawat)
 	if noRawat == "" {
@@ -298,22 +357,84 @@ func (s *service) UpdateStatusPasien(ctx context.Context, noRawat string, kodeDo
 	}
 
 	kodeDokter = strings.TrimSpace(kodeDokter)
-	exists, authorized, err := s.repo.CekAksesKunjungan(ctx, noRawat, kodeDokter)
-	if err != nil {
-		s.log.Error("Gagal memeriksa akses kunjungan %s: %v", noRawat, err)
-		return nil, err
+	if kodeDokter == "" {
+		return nil, apperror.NewForbiddenError("Identitas dokter wajib tersedia untuk mengubah status pemeriksaan")
 	}
 
-	if !exists {
+	info, err := s.repo.GetInfoUpdateStatusKunjungan(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa info kunjungan %s: %v", noRawat, err)
+		return nil, err
+	}
+	if info == nil {
 		return nil, apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
 	}
 
-	if !authorized {
+	isDokterUtama := strings.TrimSpace(info.KodeDokterAsal) != "" && strings.TrimSpace(info.KodeDokterAsal) == kodeDokter
+	isDokterRujukan := info.IsDokterRujukan
+	if !isDokterUtama && !isDokterRujukan {
 		return nil, apperror.NewForbiddenError("Anda tidak memiliki akses untuk mengubah status pemeriksaan pasien ini")
+	}
+
+	targetBatal := req.StatusPemeriksaan == StatusBatal
+	currentBatal := strings.EqualFold(strings.TrimSpace(info.StatusPemeriksaan), string(StatusBatal))
+	if targetBatal && !isDokterUtama {
+		return nil, apperror.NewForbiddenError("Hanya dokter utama kunjungan yang berwenang membatalkan status pemeriksaan pasien")
+	}
+	if currentBatal && !isDokterUtama {
+		return nil, apperror.NewForbiddenError("Kunjungan berstatus batal hanya dapat dipulihkan oleh dokter utama kunjungan")
+	}
+
+	now := time.Now()
+	todayStr := now.Format("2006-01-02")
+	tglReg := strings.TrimSpace(info.TanggalRegistrasi)
+	if tglReg != "" {
+		if tglReg > todayStr {
+			return nil, apperror.NewBusinessError("Status pemeriksaan untuk jadwal kunjungan tanggal mendatang belum dapat diubah")
+		}
+		jamReg := strings.TrimSpace(info.JamRegistrasi)
+		if jamReg == "" {
+			jamReg = "00:00:00"
+		}
+		waktuRegistrasi, errParse := shared.ParseWaktu(tglReg, jamReg)
+		if errParse != nil {
+			s.log.Error("Gagal parse waktu registrasi no_rawat %s (%s %s): %v", noRawat, tglReg, jamReg, errParse)
+			return nil, errParse
+		}
+		batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+		if now.After(batasWaktu) {
+			return nil, apperror.NewForbiddenError(
+				fmt.Sprintf("Status pemeriksaan kunjungan tidak dapat diubah, melewati batas %d jam sejak registrasi", s.maxEditJam),
+			)
+		}
+	}
+
+	if shared.IsPenjaminTerkunciSudahBayar(info.StatusBayar, info.KodePenjamin, s.kodePenjaminKunciBayar) {
+		return nil, apperror.NewForbiddenError(shared.PesanTerkunciSudahBayar(info.KodePenjamin, "status pemeriksaan", "diubah"))
+	}
+	if targetBatal && strings.EqualFold(strings.TrimSpace(info.StatusBayar), string(StatusBayarSudah)) {
+		return nil, apperror.NewForbiddenError("Tagihan kunjungan sudah dibayar, status pemeriksaan tidak dapat dibatalkan")
+	}
+
+	if targetBatal {
+		if strings.EqualFold(strings.TrimSpace(info.StatusLanjut), string(shared.StatusLanjutRawatInap)) || info.HasKamarInap {
+			return nil, apperror.NewBusinessError("Pasien sudah masuk rawat inap, status pemeriksaan kunjungan tidak dapat dibatalkan")
+		}
+		ringkasan, errTx := s.repo.CekTransaksiAktifKunjungan(ctx, noRawat)
+		if errTx != nil {
+			s.log.Error("Gagal memeriksa transaksi aktif kunjungan %s sebelum batal: %v", noRawat, errTx)
+			return nil, errTx
+		}
+		if errBatal := validasiTransaksiAktifUntukBatal(ringkasan); errBatal != nil {
+			return nil, errBatal
+		}
 	}
 
 	if err := s.repo.UpdateStatusPemeriksaan(ctx, noRawat, req.StatusPemeriksaan); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if targetBatal {
+				return nil, s.resolveGagalBatalKunjungan(ctx, noRawat, kodeDokter)
+			}
 			return nil, apperror.NewNotFoundError("Data kunjungan pasien tidak ditemukan")
 		}
 		s.log.Error("Gagal update status pemeriksaan kunjungan %s ke %s: %v", noRawat, req.StatusPemeriksaan, err)

@@ -19,8 +19,8 @@ func TestToken_GenerateValidateExtract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error validating token: %v", err)
 	}
-	if claims.KodeDokter != dokter || claims.NamaUser != nama {
-		t.Errorf("expected claims %s/%s, got %s/%s", dokter, nama, claims.KodeDokter, claims.NamaUser)
+	if claims.KodeDokter != dokter || claims.NamaUser != nama || claims.Role != "dokter" {
+		t.Errorf("expected claims %s/%s/dokter, got %s/%s/%s", dokter, nama, claims.KodeDokter, claims.NamaUser, claims.Role)
 	}
 
 	unverified, err := ExtractClaimsUnverified(tkn)

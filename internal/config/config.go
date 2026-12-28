@@ -153,28 +153,34 @@ func Load() *Config {
 }
 
 func (c *Config) Validate() error {
-	required := map[string]string{
-		"DB_HOST":            c.DBHost,
-		"DB_USER":            c.DBUser,
-		"DB_NAME":            c.DBName,
-		"JWT_SECRET":         c.JWTSecret,
-		"ENCRYPTION_KEY":     c.EncryptionKey,
-		"URL_BERKAS_DIGITAL": c.URLBerkasDigital,
-		"KODE_BERKAS_LAB_PA": os.Getenv("KODE_BERKAS_LAB_PA"),
+	switch strings.ToLower(strings.TrimSpace(c.AppEnv)) {
+	case "development", "staging", "production", "test":
+	default:
+		return fmt.Errorf("environment variable APP_ENV tidak valid: %q (gunakan development, staging, production, atau test)", c.AppEnv)
 	}
-	for key, val := range required {
-		if val == "" {
-			return fmt.Errorf("environment variable %s wajib diisi", key)
+
+	required := []struct {
+		key string
+		val string
+	}{
+		{"DB_HOST", c.DBHost},
+		{"DB_USER", c.DBUser},
+		{"DB_NAME", c.DBName},
+		{"JWT_SECRET", c.JWTSecret},
+		{"USER_KEY", c.UserKey},
+		{"PASSWORD_KEY", c.PasswordKey},
+		{"ENCRYPTION_KEY", c.EncryptionKey},
+		{"URL_BERKAS_DIGITAL", c.URLBerkasDigital},
+	}
+	for _, item := range required {
+		if item.val == "" {
+			return fmt.Errorf("environment variable %s wajib diisi", item.key)
 		}
 	}
-	hasValidDepo := false
-	for _, kode := range c.KodeDepoFarmasi {
-		if strings.TrimSpace(kode) != "" {
-			hasValidDepo = true
-			break
-		}
+	if !hasNonEmptyEntry(c.KodeBerkasLabPA) {
+		return fmt.Errorf("environment variable KODE_BERKAS_LAB_PA wajib diisi")
 	}
-	if !hasValidDepo {
+	if !hasNonEmptyEntry(c.KodeDepoFarmasi) {
 		return fmt.Errorf("environment variable KODE_DEPO_FARMASI wajib diisi")
 	}
 	if err := validateIPOrCIDRList("ALLOWED_IPS", c.AllowedIPs); err != nil {
@@ -184,18 +190,20 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if c.IsProduction() {
-		hasValidAllowed := false
-		for _, ip := range c.AllowedIPs {
-			if strings.TrimSpace(ip) != "" {
-				hasValidAllowed = true
-				break
-			}
-		}
-		if !hasValidAllowed {
+		if !hasNonEmptyEntry(c.AllowedIPs) {
 			return fmt.Errorf("environment variable ALLOWED_IPS wajib diisi pada mode production")
 		}
 	}
 	return nil
+}
+
+func hasNonEmptyEntry(entries []string) bool {
+	for _, entry := range entries {
+		if strings.TrimSpace(entry) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func validateIPOrCIDRList(envName string, entries []string) error {

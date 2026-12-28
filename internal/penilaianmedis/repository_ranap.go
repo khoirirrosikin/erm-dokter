@@ -219,7 +219,7 @@ func (r *repository) SimpanPenilaianMedisRanap(ctx context.Context, noRawat, kod
 
 const updatePenilaianMedisRanap = `
 	UPDATE penilaian_medis_ranap SET
-		tanggal = ?, anamnesis = ?, hubungan = ?, keluhan_utama = ?,
+		tanggal = COALESCE(NULLIF(?, ''), tanggal), anamnesis = ?, hubungan = ?, keluhan_utama = ?,
 		rps = ?, rpd = ?, rpk = ?, rpo = ?, alergi = ?, keadaan = ?, gcs = ?, kesadaran = ?,
 		td = ?, nadi = ?, rr = ?, suhu = ?, spo = ?, bb = ?, tb = ?,
 		kepala = ?, mata = ?, gigi = ?, tht = ?, thoraks = ?, jantung = ?, paru = ?, abdomen = ?, genital = ?, ekstremitas = ?, kulit = ?,

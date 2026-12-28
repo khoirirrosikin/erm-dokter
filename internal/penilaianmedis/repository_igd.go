@@ -212,7 +212,7 @@ func (r *repository) SimpanPenilaianMedisIGD(ctx context.Context, noRawat, kodeD
 
 const updatePenilaianMedisIGD = `
 	UPDATE penilaian_medis_igd SET
-		tanggal = ?, anamnesis = ?, hubungan = ?, keluhan_utama = ?,
+		tanggal = COALESCE(NULLIF(?, ''), tanggal), anamnesis = ?, hubungan = ?, keluhan_utama = ?,
 		rps = ?, rpd = ?, rpk = ?, rpo = ?, alergi = ?, keadaan = ?, gcs = ?, kesadaran = ?,
 		td = ?, nadi = ?, rr = ?, suhu = ?, spo = ?, bb = ?, tb = ?,
 		kepala = ?, mata = ?, gigi = ?, leher = ?, thoraks = ?, abdomen = ?, genital = ?, ekstremitas = ?,

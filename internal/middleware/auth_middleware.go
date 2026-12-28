@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strings"
 
@@ -40,13 +41,24 @@ func JWTMiddleware(jwtSecret string) func(http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 
-			if claims.Role == "" {
-				claims.Role = RoleDokter
+			role := strings.TrimSpace(claims.Role)
+			if role == "" {
+				role = RoleDokter
+			}
+			if role != RoleDokter {
+				response.Error(w, http.StatusUnauthorized, "Kredensial login tidak valid", nil)
+				return
 			}
 
-			if claims.KodeDokter != "" {
-				w.Header().Set("X-User-ID", claims.KodeDokter)
+			cleanKodeDokter := strings.TrimSpace(claims.KodeDokter)
+			if cleanKodeDokter == "" {
+				response.Error(w, http.StatusUnauthorized, "Identitas dokter pada akun ini tidak valid", nil)
+				return
 			}
+
+			claims.Role = RoleDokter
+			claims.KodeDokter = cleanKodeDokter
+			w.Header().Set("X-User-ID", cleanKodeDokter)
 
 			ctx := context.WithValue(r.Context(), UserClaimKey, claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -61,7 +73,7 @@ func ServiceOrJWTMiddleware(jwtSecret, serviceAPIKey string) func(http.HandlerFu
 		return func(w http.ResponseWriter, r *http.Request) {
 			apiKey := strings.TrimSpace(r.Header.Get("X-API-Key"))
 			if apiKey != "" {
-				if cleanServiceKey == "" || apiKey != cleanServiceKey {
+				if cleanServiceKey == "" || subtle.ConstantTimeCompare([]byte(apiKey), []byte(cleanServiceKey)) != 1 {
 					response.Error(w, http.StatusUnauthorized, "API Key tidak valid", nil)
 					return
 				}

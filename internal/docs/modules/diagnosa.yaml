@@ -49,7 +49,7 @@ paths:
         post:
             tags: [Diagnosa & Prosedur]
             summary: Tambah Diagnosa Penyakit (ICD-10)
-            description: Menambahkan diagnosa ICD-10 baru pada kunjungan pasien. Status kasus (Baru/Lama) akan ditentukan otomatis oleh sistem jika tidak diisi, dan prioritas otomatis dihitung (auto-increment) jika tidak disertakan.
+            description: Menambahkan diagnosa ICD-10 baru pada kunjungan pasien (untuk `ralan` khusus dokter utama atau konsulen rujukan internal; untuk `ranap` bagi dokter aktif pada pasien rawat inap). Status kasus (Baru/Lama) ditentukan otomatis jika tidak diisi, dan jika `prioritas` diisi ke urutan yang sudah ada maka item lain digeser otomatis agar urutan tetap rapat `1..N`.
             security:
                 - BearerAuth: []
             parameters:
@@ -106,7 +106,7 @@ paths:
         put:
             tags: [Diagnosa & Prosedur]
             summary: Reorder / Urutkan Prioritas Diagnosa
-            description: Memperbarui urutan prioritas seluruh diagnosa pada kunjungan secara transaksional batch (drag-and-drop).
+            description: Memperbarui urutan prioritas seluruh diagnosa pada kunjungan secara transaksional batch (drag-and-drop). Daftar `items` wajib mencakup seluruh diagnosa pada kunjungan terkait dengan prioritas rapat `1..N` tanpa loncatan maupun duplikat.
             security:
                 - BearerAuth: []
             parameters:
@@ -324,6 +324,10 @@ paths:
                     $ref: "#/components/responses/BadRequestError"
                 "401":
                     $ref: "#/components/responses/UnauthorizedError"
+                "403":
+                    $ref: "#/components/responses/ForbiddenError"
+                "404":
+                    $ref: "#/components/responses/NotFoundError"
                 "500":
                     $ref: "#/components/responses/InternalServerError"
 
@@ -435,7 +439,7 @@ paths:
         put:
             tags: [Diagnosa & Prosedur]
             summary: Reorder / Urutkan Prioritas Prosedur
-            description: Memperbarui urutan prioritas seluruh prosedur ICD-9-CM pada kunjungan secara transaksional batch (drag-and-drop).
+            description: Memperbarui urutan prioritas seluruh prosedur ICD-9-CM pada kunjungan secara transaksional batch (drag-and-drop). Daftar `items` wajib mencakup seluruh prosedur pada kunjungan terkait dengan prioritas rapat `1..N` tanpa loncatan maupun duplikat.
             security:
                 - BearerAuth: []
             parameters:
@@ -634,7 +638,7 @@ components:
                                 type: string
                                 example: Kredensial login tidak valid atau telah kedaluwarsa
         ForbiddenError:
-            description: Akses ditolak karena batas waktu 48 jam rawat jalan terlewati atau status kamar inap tidak valid
+            description: Akses ditolak karena dokter tidak berwenang pada kunjungan ini, batas waktu 48 jam terlewati, atau status kamar inap tidak valid
             content:
                 application/json:
                     schema:

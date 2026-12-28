@@ -60,18 +60,27 @@ func main() {
 	<-quit
 
 	log.Info("Shutting down server...")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Error("Server forced to shutdown: %v", err)
-		_ = database.ShutdownTracker(ctx)
-		_ = db.Close()
-		os.Exit(1)
+	if routeConfig.DocsHandler != nil {
+		routeConfig.DocsHandler.Close()
 	}
 
-	if err := database.ShutdownTracker(ctx); err != nil {
+	httpCtx, httpCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer httpCancel()
+
+	shutdownErr := srv.Shutdown(httpCtx)
+	if shutdownErr != nil {
+		log.Error("Server forced to shutdown: %v", shutdownErr)
+	}
+
+	trackerCtx, trackerCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer trackerCancel()
+	if err := database.ShutdownTracker(trackerCtx); err != nil {
 		log.Warn("Tracker SQL shutdown melewati batas waktu: %v", err)
+	}
+
+	if shutdownErr != nil {
+		_ = db.Close()
+		os.Exit(1)
 	}
 
 	log.Info("Server stopped gracefully")

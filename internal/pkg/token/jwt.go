@@ -18,6 +18,7 @@ func GenerateToken(kodeDokter, namaUser, secretKey string, duration time.Duratio
 	claims := Claims{
 		KodeDokter: kodeDokter,
 		NamaUser:   namaUser,
+		Role:       "dokter",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(duration)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),

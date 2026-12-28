@@ -239,7 +239,11 @@ paths:
         put:
             tags: [Rawat Jalan]
             summary: Update Status Pemeriksaan Pasien Rawat Jalan
-            description: Memperbarui status pemeriksaan kunjungan rawat jalan (kolom stts di reg_periksa). Hanya dokter pemeriksa (dokter poli asal atau dokter rujukan internal) yang berwenang memperbarui status.
+            description: |
+                Memperbarui status pemeriksaan kunjungan rawat jalan (kolom `stts` di `reg_periksa`) dalam batas jam registrasi (`MAX_EDIT_REKAM_MEDIS_JAM`) dan bukan jadwal masa depan.
+                - Dokter utama (`reg_periksa.kd_dokter`) maupun dokter konsulen rujukan internal (`rujukan_internal_poli`) dapat memperbarui status pemeriksaan non-batal pada kunjungan aktif.
+                - Pengubahan ke status `Batal` maupun pemulihan keluar dari status `Batal` hanya diizinkan bagi dokter utama kunjungan (`reg_periksa.kd_dokter`).
+                - Pengubahan ke status `Batal` ditolak apabila kunjungan sudah masuk Rawat Inap (`Ranap` / memiliki `kamar_inap`), sudah berstatus `Sudah Bayar`, atau masih memiliki transaksi aktif (rujukan internal, resep obat, radiologi, atau laboratorium).
             security:
                 - BearerAuth: []
             parameters:
@@ -272,11 +276,11 @@ paths:
                                     data:
                                         $ref: "#/components/schemas/HasilUpdateStatusPasien"
                 "400":
-                    description: Validasi data gagal atau ID kunjungan tidak valid
+                    description: Validasi data gagal, ID kunjungan tidak valid, jadwal registrasi masa depan, atau pembatalan ditolak karena kunjungan sudah masuk Rawat Inap / memiliki transaksi aktif
                 "401":
                     description: Tidak terautentikasi
                 "403":
-                    description: Dokter tidak berwenang memperbarui status kunjungan ini
+                    description: Dokter tidak berwenang memperbarui status kunjungan ini, melewati batas waktu registrasi, atau terkunci status pembayaran Sudah Bayar
                 "404":
                     description: Data kunjungan pasien tidak ditemukan
     /api/v1/rawat-jalan/{id_kunjungan}/panggil:

@@ -40,6 +40,17 @@ func TestFilterAntreanDokter_Validation(t *testing.T) {
 		}
 	})
 
+	t.Run("Sanitize caps Page to MaxPageAntrean", func(t *testing.T) {
+		f := rawatjalan.FilterAntreanDokter{
+			Page:  999999,
+			Limit: 20,
+		}
+		f.Sanitize()
+		if f.Page != rawatjalan.MaxPageAntrean {
+			t.Errorf("Expected Page capped to %d, got %d", rawatjalan.MaxPageAntrean, f.Page)
+		}
+	})
+
 	t.Run("Invalid OrderBy and SortOrder", func(t *testing.T) {
 		f := rawatjalan.FilterAntreanDokter{
 			OrderBy:   "malicious",

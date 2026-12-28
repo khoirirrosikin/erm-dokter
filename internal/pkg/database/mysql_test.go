@@ -1,8 +1,10 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,9 @@ func TestBuildDSN(t *testing.T) {
 		}
 		if cfg.WriteTimeout != 30*time.Second {
 			t.Errorf("expected WriteTimeout 30s, got %v", cfg.WriteTimeout)
+		}
+		if cfg.Net != mysqlKeepAliveNet {
+			t.Errorf("expected Net %q, got %q", mysqlKeepAliveNet, cfg.Net)
 		}
 		if cfg.Addr != "127.0.0.1:3306" {
 			t.Errorf("expected Addr '127.0.0.1:3306', got '%s'", cfg.Addr)
@@ -117,5 +122,41 @@ func TestCheckRowsAffected(t *testing.T) {
 	driverErr := errors.New("driver failure")
 	if err := CheckRowsAffected(stubSQLResult{err: driverErr}); !errors.Is(err, driverErr) {
 		t.Fatalf("expected driver failure error, got: %v", err)
+	}
+}
+
+func TestDialTCPWithKeepAlive(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer ln.Close()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr == nil {
+			accepted <- conn
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	conn, err := dialTCPWithKeepAlive(ctx, ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dialTCPWithKeepAlive failed: %v", err)
+	}
+	defer conn.Close()
+
+	if _, ok := conn.(*net.TCPConn); !ok {
+		t.Errorf("expected *net.TCPConn, got %T", conn)
+	}
+
+	select {
+	case srvConn := <-accepted:
+		_ = srvConn.Close()
+	case <-time.After(1 * time.Second):
+		t.Fatal("server did not accept TCP keepalive connection")
 	}
 }

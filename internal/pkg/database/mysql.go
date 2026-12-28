@@ -13,15 +13,32 @@ import (
 	"erm-dokter/internal/pkg/logger"
 )
 
-const DriverNameWithTracker = "mysql-tracker"
+const (
+	DriverNameWithTracker = "mysql-tracker"
+	mysqlKeepAliveNet     = "tcp-keepalive"
+)
 
 var (
 	trackerHook  *TrackerHook
 	registerOnce sync.Once
 )
 
+func dialTCPWithKeepAlive(ctx context.Context, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{
+		Timeout: 5 * time.Second,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable:   true,
+			Idle:     15 * time.Second,
+			Interval: 5 * time.Second,
+			Count:    3,
+		},
+	}
+	return dialer.DialContext(ctx, "tcp", addr)
+}
+
 func initDriver(log *logger.Logger) {
 	registerOnce.Do(func() {
+		mysqlDriver.RegisterDialContext(mysqlKeepAliveNet, dialTCPWithKeepAlive)
 		trackerHook = NewTrackerHook(log)
 		sql.Register(DriverNameWithTracker, wrapDriverWithTracker(&mysqlDriver.MySQLDriver{}, trackerHook))
 	})
@@ -45,7 +62,7 @@ func buildDSN(host, port, user, password, dbname string) string {
 	cfg := mysqlDriver.NewConfig()
 	cfg.User = user
 	cfg.Passwd = password
-	cfg.Net = "tcp"
+	cfg.Net = mysqlKeepAliveNet
 	cfg.Addr = net.JoinHostPort(host, port)
 	cfg.DBName = dbname
 	cfg.Timeout = 5 * time.Second
@@ -75,8 +92,8 @@ func InitMySQL(host, port, user, password, dbname string, loggers ...*logger.Log
 
 	db.SetMaxOpenConns(40)
 	db.SetMaxIdleConns(10)
-	db.SetConnMaxLifetime(10 * time.Minute)
-	db.SetConnMaxIdleTime(2 * time.Minute)
+	db.SetConnMaxLifetime(5 * time.Minute)
+	db.SetConnMaxIdleTime(45 * time.Second)
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("gagal ping ke database MySQL: %w", err)

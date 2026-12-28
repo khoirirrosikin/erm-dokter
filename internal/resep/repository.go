@@ -509,7 +509,10 @@ func (r *repository) UpdateResep(ctx context.Context, noResep string, req Simpan
 	}
 	defer tx.Rollback()
 
-	updateQuery := "UPDATE resep_obat SET tgl_peresepan = ?, jam_peresepan = ? WHERE no_resep = ? AND " + resepUnlockedGuard
+	updateQuery := `UPDATE resep_obat
+		SET tgl_peresepan = COALESCE(NULLIF(?, ''), tgl_peresepan),
+		    jam_peresepan = COALESCE(NULLIF(?, ''), jam_peresepan)
+		WHERE no_resep = ? AND ` + resepUnlockedGuard
 	res, err := tx.ExecContext(ctx, updateQuery, req.TanggalPeresepan, req.JamPeresepan, noResep)
 	if err != nil {
 		return nil, err

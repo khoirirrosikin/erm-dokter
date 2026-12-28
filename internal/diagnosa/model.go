@@ -264,9 +264,13 @@ func (r *ReorderRequest) Validate() apperror.ValidationError {
 		errs["items"] = "Daftar urutan items tidak boleh kosong"
 		return errs
 	}
+	if len(r.Items) > 127 {
+		errs["items"] = "Jumlah urutan items maksimal 127"
+		return errs
+	}
 
-	seenKey := make(map[string]bool)
-	seenPrioritas := make(map[int]bool)
+	seenKey := make(map[string]bool, len(r.Items))
+	seenPrioritas := make(map[int]bool, len(r.Items))
 	for i, item := range r.Items {
 		key := item.Kode
 		if key == "" {
@@ -281,14 +285,18 @@ func (r *ReorderRequest) Validate() apperror.ValidationError {
 			errs[fmt.Sprintf("items[%d].prioritas", i)] = "Prioritas maksimal 127"
 		} else if seenPrioritas[item.Prioritas] {
 			errs[fmt.Sprintf("items[%d].prioritas", i)] = fmt.Sprintf("Prioritas %d duplikat dalam urutan", item.Prioritas)
+		} else if item.Prioritas > len(r.Items) {
+			errs[fmt.Sprintf("items[%d].prioritas", i)] = fmt.Sprintf("Prioritas harus berurutan 1 sampai %d tanpa loncatan", len(r.Items))
 		} else {
 			seenPrioritas[item.Prioritas] = true
 		}
-		if key != "" && seenKey[key] {
+
+		normKey := strings.ToUpper(strings.TrimSpace(key))
+		if normKey != "" && seenKey[normKey] {
 			errs[fmt.Sprintf("items[%d]", i)] = fmt.Sprintf("Item '%s' duplikat dalam urutan", key)
 		}
-		if key != "" {
-			seenKey[key] = true
+		if normKey != "" {
+			seenKey[normKey] = true
 		}
 	}
 

@@ -1,11 +1,14 @@
 package eklaim_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -202,6 +205,13 @@ func TestClient_SimulasiGrouper_GrouperError(t *testing.T) {
 	if err == nil {
 		t.Fatal("Expected grouper error, got nil")
 	}
+	var upstreamErr *eklaim.UpstreamError
+	if !errors.As(err, &upstreamErr) {
+		t.Fatalf("Expected *eklaim.UpstreamError, got %T (%v)", err, err)
+	}
+	if upstreamErr.Method != "grouper" || upstreamErr.Message != "Kode ICD-10 tidak ditemukan dalam grouper" {
+		t.Errorf("Unexpected UpstreamError: %+v", upstreamErr)
+	}
 }
 
 func TestClient_SimulasiGrouper_DecimalTariffAndCaraPulangAndDuplicateSEP(t *testing.T) {
@@ -306,5 +316,30 @@ func TestClient_SimulasiGrouper_NewClaimNetworkErrorExitsEarly(t *testing.T) {
 	}
 	if got := callCount.Load(); got != 1 {
 		t.Errorf("expected exactly 1 call (early exit after new_claim timeout without set_claim_data/delete_claim), got %d", got)
+	}
+}
+
+func TestClient_SimulasiGrouper_RejectsOversizedResponse(t *testing.T) {
+	oversizedBody := bytes.Repeat([]byte("A"), (2<<20)+1024)
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(oversizedBody)
+	}))
+	defer mockServer.Close()
+
+	client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+	_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+		NomorSEP: "SIM-BIG-01",
+		Diagnosa: []string{"I10"},
+	})
+	if err == nil {
+		t.Fatal("expected error for oversized E-Klaim response")
+	}
+	var upstreamErr *eklaim.UpstreamError
+	if errors.As(err, &upstreamErr) {
+		t.Fatalf("oversized technical error must not be wrapped as UpstreamError, got %+v", upstreamErr)
+	}
+	if !strings.Contains(err.Error(), "melebihi batas") {
+		t.Errorf("expected error mentioning size limit, got: %v", err)
 	}
 }

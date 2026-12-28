@@ -1,7 +1,6 @@
 package laboratorium
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -29,8 +28,7 @@ func (h *Handler) SimpanPermintaanLabPA(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var req SimpanPermintaanLabPARequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data permintaan laboratorium tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data permintaan laboratorium tidak valid") {
 		return
 	}
 
@@ -183,8 +181,7 @@ func (h *Handler) UpdatePermintaanLabPA(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var req SimpanPermintaanLabPARequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data permintaan laboratorium tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data permintaan laboratorium tidak valid") {
 		return
 	}
 

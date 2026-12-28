@@ -1695,3 +1695,127 @@ func TestKesadaran_EnumSchemaParityAndModelValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestPemeriksaan_Bug35_PutPreservesTimestampAndPostAutoClampsPostKRS(t *testing.T) {
+	now := time.Now()
+	oldReg := now.Add(-5 * 24 * time.Hour)
+	checkout := now.Add(-12 * time.Hour)
+	noRawat := "2026/11/20/000001"
+
+	rj := &mockRawatJalanService{
+		getWaktuRegistrasiFunc: func(ctx context.Context, _ string) (string, string, bool, error) {
+			return oldReg.Format("2006-01-02"), oldReg.Format("15:04:05"), true, nil
+		},
+	}
+	ri := &mockRawatInapService{
+		cekStatusKamarInapFunc: func(ctx context.Context, _ string) (bool, bool, error) {
+			return false, true, nil
+		},
+		getWaktuKeluarTerakhirFunc: func(ctx context.Context, _ string) (string, string, error) {
+			return checkout.Format("2006-01-02"), checkout.Format("15:04:05"), nil
+		},
+	}
+
+	t.Run("PUT tanpa tanggal/jam pada masa tenggang pasca-KRS mempertahankan PK historis", func(t *testing.T) {
+		histTime := checkout.Add(-2 * time.Hour)
+		origID := pemeriksaan.IdPemeriksaan{
+			NoRawat:            noRawat,
+			TanggalPemeriksaan: histTime.Format("2006-01-02"),
+			JamPemeriksaan:     histTime.Format("15:04:05"),
+		}
+		var capturedReq pemeriksaan.UpdatePemeriksaanRequest
+		var reloadedID pemeriksaan.IdPemeriksaan
+
+		repo := &mockRepository{
+			detailPemeriksaanFunc: func(ctx context.Context, id pemeriksaan.IdPemeriksaan, statusLanjut shared.StatusLanjut) (*pemeriksaan.Pemeriksaan, error) {
+				reloadedID = id
+				return &pemeriksaan.Pemeriksaan{
+					NoRawat:           id.NoRawat,
+					KodeDokterPetugas: "DK001",
+					StatusLanjut:      statusLanjut,
+					DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+						TanggalPemeriksaan: id.TanggalPemeriksaan,
+						JamPemeriksaan:     id.JamPemeriksaan,
+						Keluhan:            "Keluhan update",
+					},
+				}, nil
+			},
+			updatePemeriksaanFunc: func(ctx context.Context, id pemeriksaan.IdPemeriksaan, statusLanjut shared.StatusLanjut, req pemeriksaan.UpdatePemeriksaanRequest) error {
+				capturedReq = req
+				return nil
+			},
+		}
+
+		svc := pemeriksaan.NewService(repo, rj, ri, 48, logger.New())
+		req := pemeriksaan.UpdatePemeriksaanRequest{
+			DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+				Kesadaran:           pemeriksaan.KesadaranComposMentis,
+				Keluhan:             "Keluhan update",
+				Pemeriksaan:         "Objektif",
+				Penilaian:           "Asesmen",
+				RencanaTindakLanjut: "Plan",
+				Instruksi:           "Instruksi",
+				Evaluasi:            "Evaluasi",
+			},
+		}
+		req.Sanitize()
+
+		res, err := svc.UpdatePemeriksaan(context.Background(), "DK001", origID, shared.StatusLanjutRawatInap, req)
+		if err != nil {
+			t.Fatalf("expected UpdatePemeriksaan post-KRS without timestamp to succeed, got %v", err)
+		}
+		if capturedReq.TanggalPemeriksaan != "" || capturedReq.JamPemeriksaan != "" {
+			t.Fatalf("expected empty tanggal/jam forwarded to repo.UpdatePemeriksaan, got %q %q", capturedReq.TanggalPemeriksaan, capturedReq.JamPemeriksaan)
+		}
+		if reloadedID != origID || res.TanggalPemeriksaan != origID.TanggalPemeriksaan || res.JamPemeriksaan != origID.JamPemeriksaan {
+			t.Fatalf("expected reloaded ID %+v, got %+v", origID, reloadedID)
+		}
+	})
+
+	t.Run("POST tanpa tanggal/jam pada masa tenggang pasca-KRS otomatis clamp ke waktu keluar (Opsi B)", func(t *testing.T) {
+		var capturedReq pemeriksaan.SimpanPemeriksaanRequest
+		repo := &mockRepository{
+			simpanPemeriksaanFunc: func(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req pemeriksaan.SimpanPemeriksaanRequest) error {
+				capturedReq = req
+				return nil
+			},
+			detailPemeriksaanFunc: func(ctx context.Context, id pemeriksaan.IdPemeriksaan, statusLanjut shared.StatusLanjut) (*pemeriksaan.Pemeriksaan, error) {
+				return &pemeriksaan.Pemeriksaan{
+					NoRawat:           id.NoRawat,
+					KodeDokterPetugas: "DK001",
+					StatusLanjut:      statusLanjut,
+					DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+						TanggalPemeriksaan: id.TanggalPemeriksaan,
+						JamPemeriksaan:     id.JamPemeriksaan,
+					},
+				}, nil
+			},
+		}
+
+		svc := pemeriksaan.NewService(repo, rj, ri, 48, logger.New())
+		req := pemeriksaan.SimpanPemeriksaanRequest{
+			NoRawat: noRawat,
+			DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+				Kesadaran:           pemeriksaan.KesadaranComposMentis,
+				Keluhan:             "Keluhan",
+				Pemeriksaan:         "Objektif",
+				Penilaian:           "Asesmen",
+				RencanaTindakLanjut: "Plan",
+				Instruksi:           "Instruksi",
+				Evaluasi:            "Evaluasi",
+			},
+		}
+		req.Sanitize()
+
+		res, err := svc.SimpanPemeriksaan(context.Background(), "DK001", shared.StatusLanjutRawatInap, req)
+		if err != nil {
+			t.Fatalf("expected SimpanPemeriksaan post-KRS with omitted timestamp to auto-clamp, got %v", err)
+		}
+		if capturedReq.TanggalPemeriksaan != checkout.Format("2006-01-02") || capturedReq.JamPemeriksaan != checkout.Format("15:04:05") {
+			t.Fatalf("expected clamped timestamp %s %s, got %s %s", checkout.Format("2006-01-02"), checkout.Format("15:04:05"), capturedReq.TanggalPemeriksaan, capturedReq.JamPemeriksaan)
+		}
+		if res.TanggalPemeriksaan != checkout.Format("2006-01-02") || res.JamPemeriksaan != checkout.Format("15:04:05") {
+			t.Fatalf("expected returned detail to match clamped timestamp, got %s %s", res.TanggalPemeriksaan, res.JamPemeriksaan)
+		}
+	})
+}

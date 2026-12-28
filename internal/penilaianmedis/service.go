@@ -82,7 +82,7 @@ func (s *service) validasiKepemilikanDokter(kodeDokterPembuat, namaDokterPembuat
 	return nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tglPenilaian string, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat string, ptrTglPenilaian *string, tanggalDefaultOtomatis, jamDefaultOtomatis bool, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
 		var notFound *apperror.NotFoundError
@@ -108,20 +108,17 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tglP
 		return err
 	}
 
-	var waktuPenilaian time.Time
-	var hasWaktuInput bool
-	if tglPenilaian != "" {
+	var (
+		tglPenilaian   string
+		waktuPenilaian time.Time
+		hasWaktuInput  bool
+	)
+	if ptrTglPenilaian != nil && *ptrTglPenilaian != "" {
+		tglPenilaian = *ptrTglPenilaian
 		parsedWaktu, errPer := time.ParseInLocation("2006-01-02 15:04:05", tglPenilaian, time.Local)
 		if errPer == nil {
 			waktuPenilaian = parsedWaktu
 			hasWaktuInput = true
-			if waktuPenilaian.Before(waktuRegistrasi) {
-				errs := apperror.ValidationError{
-					"tanggal_penilaian": fmt.Sprintf("Waktu penilaian medis (%s) tidak boleh sebelum registrasi (%s %s)", tglPenilaian, tanggalRegistrasi, jamRegistrasi),
-				}
-				s.log.Warn("Validasi waktu penilaian medis gagal untuk no_rawat %s: %+v", noRawat, errs)
-				return errs
-			}
 		}
 	}
 
@@ -133,6 +130,13 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tglP
 
 	if hasRecordKamar {
 		if isAktifRanap {
+			if hasWaktuInput && waktuPenilaian.Before(waktuRegistrasi) {
+				errs := apperror.ValidationError{
+					"tanggal_penilaian": fmt.Sprintf("Waktu penilaian medis (%s) tidak boleh sebelum registrasi (%s %s)", tglPenilaian, tanggalRegistrasi, jamRegistrasi),
+				}
+				s.log.Warn("Validasi waktu penilaian medis gagal untuk no_rawat %s: %+v", noRawat, errs)
+				return errs
+			}
 			return nil
 		}
 
@@ -163,6 +167,26 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tglP
 			)
 		}
 
+		if hasWaktuInput && (tanggalDefaultOtomatis || jamDefaultOtomatis) && waktuPenilaian.After(waktuKeluar) {
+			if tanggalDefaultOtomatis {
+				tglPenilaian = fmt.Sprintf("%s %s", tglKeluar, jamKeluarNorm)
+				*ptrTglPenilaian = tglPenilaian
+				waktuPenilaian = waktuKeluar
+			} else if jamDefaultOtomatis && len(tglPenilaian) >= 10 && tglPenilaian[:10] == tglKeluar {
+				tglPenilaian = fmt.Sprintf("%s %s", tglKeluar, jamKeluarNorm)
+				*ptrTglPenilaian = tglPenilaian
+				waktuPenilaian = waktuKeluar
+			}
+		}
+
+		if hasWaktuInput && waktuPenilaian.Before(waktuRegistrasi) {
+			errs := apperror.ValidationError{
+				"tanggal_penilaian": fmt.Sprintf("Waktu penilaian medis (%s) tidak boleh sebelum registrasi (%s %s)", tglPenilaian, tanggalRegistrasi, jamRegistrasi),
+			}
+			s.log.Warn("Validasi waktu penilaian medis gagal untuk no_rawat %s: %+v", noRawat, errs)
+			return errs
+		}
+
 		if hasWaktuInput && waktuPenilaian.After(waktuKeluar) {
 			errs := apperror.ValidationError{
 				"tanggal_penilaian": fmt.Sprintf("Waktu penilaian medis (%s) tidak boleh melebihi waktu pulang kamar inap (%s %s)", tglPenilaian, tglKeluar, jamKeluarNorm),
@@ -176,6 +200,14 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tglP
 
 	if strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatInap)) {
 		return apperror.NewBusinessError("Pasien belum terdaftar di kamar inap, gunakan status 'ralan'")
+	}
+
+	if hasWaktuInput && waktuPenilaian.Before(waktuRegistrasi) {
+		errs := apperror.ValidationError{
+			"tanggal_penilaian": fmt.Sprintf("Waktu penilaian medis (%s) tidak boleh sebelum registrasi (%s %s)", tglPenilaian, tanggalRegistrasi, jamRegistrasi),
+		}
+		s.log.Warn("Validasi waktu penilaian medis gagal untuk no_rawat %s: %+v", noRawat, errs)
+		return errs
 	}
 
 	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)

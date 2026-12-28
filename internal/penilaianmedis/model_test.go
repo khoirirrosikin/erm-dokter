@@ -2,6 +2,7 @@ package penilaianmedis
 
 import (
 	"testing"
+	"time"
 )
 
 func TestEnums_IsValid(t *testing.T) {
@@ -698,5 +699,70 @@ func TestUpdatePenilaianMedisRanapKandunganRequest_Validation(t *testing.T) {
 	errs = req.Validate()
 	if errs != nil {
 		t.Fatalf("expected valid update Ranap Kandungan request to have no errors, got: %+v", errs)
+	}
+}
+
+func TestPenilaianMedis_Bug35_UpdateOmitsTanggalAndClockSkew(t *testing.T) {
+	uRalan := UpdatePenilaianMedisRalanRequest{
+		DataPenilaianMedisRalan: DataPenilaianMedisRalan{KeluhanUtama: "Demam", Diagnosis: "Febris", TataLaksana: "PCT"},
+	}
+	uRalan.Sanitize()
+	if uRalan.TanggalPenilaian != "" {
+		t.Fatalf("expected omitted Ralan TanggalPenilaian to remain empty on Update, got %q", uRalan.TanggalPenilaian)
+	}
+	if errs := uRalan.Validate(); errs != nil {
+		t.Fatalf("expected nil validation error on Update Ralan without TanggalPenilaian, got %+v", errs)
+	}
+
+	uIGD := UpdatePenilaianMedisIGDRequest{
+		DataPenilaianMedisIGD: DataPenilaianMedisIGD{KeluhanUtama: "Sesak", Diagnosis: "Asma", TataLaksana: "Nebulisasi"},
+	}
+	uIGD.Sanitize()
+	if uIGD.TanggalPenilaian != "" || uIGD.Validate() != nil {
+		t.Fatalf("expected Update IGD without TanggalPenilaian to keep empty string and validate cleanly")
+	}
+
+	uRanap := UpdatePenilaianMedisRanapRequest{
+		DataPenilaianMedisRanap: DataPenilaianMedisRanap{KeluhanUtama: "Sesak", Diagnosis: "Pneumonia", TataLaksana: "Antibiotik"},
+	}
+	uRanap.Sanitize()
+	if uRanap.TanggalPenilaian != "" || uRanap.Validate() != nil {
+		t.Fatalf("expected Update Ranap without TanggalPenilaian to keep empty string and validate cleanly")
+	}
+
+	uRalanKand := UpdatePenilaianMedisRalanKandunganRequest{
+		DataPenilaianMedisRalanKandungan: DataPenilaianMedisRalanKandungan{KeluhanUtama: "Kontrol", Diagnosis: "G1P0A0", TataLaksana: "Vitamin"},
+	}
+	uRalanKand.Sanitize()
+	if uRalanKand.TanggalPenilaian != "" || uRalanKand.Validate() != nil {
+		t.Fatalf("expected Update RalanKandungan without TanggalPenilaian to keep empty string and validate cleanly")
+	}
+
+	uRanapKand := UpdatePenilaianMedisRanapKandunganRequest{
+		DataPenilaianMedisRanapKandungan: DataPenilaianMedisRanapKandungan{KeluhanUtama: "Mules", Diagnosis: "G2P1A0", TataLaksana: "Observasi"},
+	}
+	uRanapKand.Sanitize()
+	if uRanapKand.TanggalPenilaian != "" || uRanapKand.Validate() != nil {
+		t.Fatalf("expected Update RanapKandungan without TanggalPenilaian to keep empty string and validate cleanly")
+	}
+
+	skewOK := SimpanPenilaianMedisRalanRequest{
+		NoRawat: "2026/04/22/000001",
+		DataPenilaianMedisRalan: DataPenilaianMedisRalan{
+			TanggalPenilaian: time.Now().Add(3 * time.Minute).Format("2006-01-02 15:04:05"),
+			KeluhanUtama:     "Demam",
+			Diagnosis:        "Febris",
+			TataLaksana:      "PCT",
+		},
+	}
+	skewOK.Sanitize()
+	if errs := skewOK.Validate(); errs != nil {
+		t.Fatalf("expected +3m within clock-skew tolerance to pass, got %+v", errs)
+	}
+
+	skewTooFar := skewOK
+	skewTooFar.TanggalPenilaian = time.Now().Add(10 * time.Minute).Format("2006-01-02 15:04:05")
+	if errs := skewTooFar.Validate(); errs == nil || errs["tanggal_penilaian"] == "" {
+		t.Fatalf("expected +10m beyond clock-skew tolerance to fail, got %+v", errs)
 	}
 }

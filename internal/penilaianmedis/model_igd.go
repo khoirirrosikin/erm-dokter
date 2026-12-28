@@ -1,9 +1,7 @@
 package penilaianmedis
 
 import (
-	"fmt"
 	"strings"
-	"time"
 
 	"erm-dokter/internal/shared/apperror"
 )
@@ -50,14 +48,7 @@ type DataPenilaianMedisIGD struct {
 }
 
 func (d *DataPenilaianMedisIGD) Sanitize() {
-	d.TanggalPenilaian = strings.TrimSpace(d.TanggalPenilaian)
-	if d.TanggalPenilaian == "" {
-		d.TanggalPenilaian = time.Now().Format("2006-01-02 15:04:05")
-	} else if len(d.TanggalPenilaian) == 10 {
-		d.TanggalPenilaian = fmt.Sprintf("%s %s", d.TanggalPenilaian, time.Now().Format("15:04:05"))
-	} else if len(d.TanggalPenilaian) == 16 && strings.Count(d.TanggalPenilaian, ":") == 1 {
-		d.TanggalPenilaian += ":00"
-	}
+	d.TanggalPenilaian = sanitizeTanggalPenilaianUpdate(d.TanggalPenilaian)
 
 	d.Anamnesis = Anamnesis(strings.TrimSpace(string(d.Anamnesis)))
 	if d.Anamnesis == "" {
@@ -131,6 +122,10 @@ func (d *DataPenilaianMedisIGD) Sanitize() {
 }
 
 func (d *DataPenilaianMedisIGD) Validate(errs apperror.ValidationError) {
+	d.validate(true, errs)
+}
+
+func (d *DataPenilaianMedisIGD) validate(wajibTanggal bool, errs apperror.ValidationError) {
 	if d.KeluhanUtama == "" {
 		errs["keluhan_utama"] = "Keluhan utama wajib diisi"
 	} else if len(d.KeluhanUtama) > 2000 {
@@ -234,11 +229,7 @@ func (d *DataPenilaianMedisIGD) Validate(errs apperror.ValidationError) {
 		errs["ekstremitas"] = "Status pemeriksaan ekstremitas tidak valid"
 	}
 
-	if t, err := time.ParseInLocation("2006-01-02 15:04:05", d.TanggalPenilaian, time.Local); err != nil {
-		errs["tanggal_penilaian"] = "Format tanggal penilaian harus YYYY-MM-DD HH:mm:ss (contoh: 2026-08-31 09:30:00) atau YYYY-MM-DD"
-	} else if t.After(time.Now()) {
-		errs["tanggal_penilaian"] = "Waktu penilaian medis tidak boleh melebihi waktu saat ini"
-	}
+	validateTanggalPenilaian(d.TanggalPenilaian, wajibTanggal, errs)
 
 	if d.Diagnosis == "" {
 		errs["diagnosis"] = "Diagnosis wajib diisi"
@@ -263,10 +254,14 @@ type PenilaianMedisIGD struct {
 type SimpanPenilaianMedisIGDRequest struct {
 	NoRawat string `json:"no_rawat"`
 	DataPenilaianMedisIGD
+
+	tanggalDefaultOtomatis bool
+	jamDefaultOtomatis     bool
 }
 
 func (req *SimpanPenilaianMedisIGDRequest) Sanitize() {
 	req.NoRawat = strings.TrimSpace(req.NoRawat)
+	req.TanggalPenilaian, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis = sanitizeTanggalPenilaianSimpan(req.TanggalPenilaian)
 	req.DataPenilaianMedisIGD.Sanitize()
 }
 
@@ -277,7 +272,7 @@ func (req *SimpanPenilaianMedisIGDRequest) Validate() apperror.ValidationError {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
 	}
 
-	req.DataPenilaianMedisIGD.Validate(errs)
+	req.DataPenilaianMedisIGD.validate(true, errs)
 	if len(errs) > 0 {
 		return errs
 	}
@@ -295,7 +290,7 @@ func (req *UpdatePenilaianMedisIGDRequest) Sanitize() {
 func (req *UpdatePenilaianMedisIGDRequest) Validate() apperror.ValidationError {
 	errs := make(apperror.ValidationError)
 
-	req.DataPenilaianMedisIGD.Validate(errs)
+	req.DataPenilaianMedisIGD.validate(false, errs)
 	if len(errs) > 0 {
 		return errs
 	}

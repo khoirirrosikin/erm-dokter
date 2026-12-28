@@ -55,6 +55,12 @@ func TestAppErrors(t *testing.T) {
 			checkMsg:     "Data pasien tidak ditemukan",
 		},
 		{
+			name:         "PayloadTooLargeError",
+			err:          apperror.NewPayloadTooLargeError("Ukuran data terlalu besar"),
+			expectedCode: http.StatusRequestEntityTooLarge,
+			checkMsg:     "Ukuran data terlalu besar",
+		},
+		{
 			name:         "InternalServerError (Generic)",
 			err:          errors.New("unexpected database connection dropped"),
 			expectedCode: http.StatusInternalServerError,

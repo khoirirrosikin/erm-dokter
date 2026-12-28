@@ -3,11 +3,19 @@ package diagnosa
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
 	"erm-dokter/internal/pkg/database"
 	"erm-dokter/internal/shared"
+)
+
+var (
+	ErrReorderTidakLengkap    = errors.New("urutan item tidak mencakup seluruh data pada kunjungan")
+	ErrReorderBerubahParalel  = errors.New("data diagnosa/prosedur berubah secara bersamaan")
+	ErrBatasPrioritasMaksimal = errors.New("jumlah urutan prioritas telah mencapai batas maksimal (127)")
+	ErrDuplikasiKode          = errors.New("kode sudah diinput pada kunjungan ini")
 )
 
 type Repository interface {
@@ -329,126 +337,477 @@ func (r *repository) CekDuplikasiProsedur(ctx context.Context, noRawat string, k
 	return true, nil
 }
 
+type kodePrioritasRow struct {
+	kode      string
+	prioritas int
+}
+
+func loadOrderedKodeRows(ctx context.Context, tx *sql.Tx, table, codeCol, noRawat string, status shared.StatusLanjut) ([]kodePrioritasRow, error) {
+	query := fmt.Sprintf("SELECT %s, prioritas FROM %s WHERE no_rawat = ? AND status = ? ORDER BY prioritas ASC, %s ASC", codeCol, table, codeCol)
+	rows, err := tx.QueryContext(ctx, query, noRawat, string(status))
+	if err != nil {
+		return nil, err
+	}
+	var list []kodePrioritasRow
+	for rows.Next() {
+		var r kodePrioritasRow
+		if scanErr := rows.Scan(&r.kode, &r.prioritas); scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		list = append(list, r)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		_ = rows.Close()
+		return nil, rowsErr
+	}
+	if closeErr := rows.Close(); closeErr != nil {
+		return nil, closeErr
+	}
+	return list, nil
+}
+
+func checkContiguousPrioritas(ctx context.Context, tx *sql.Tx, table, noRawat string, status shared.StatusLanjut, expectedCount int) (bool, error) {
+	query := fmt.Sprintf(
+		"SELECT COUNT(*), COUNT(DISTINCT prioritas), COALESCE(MIN(prioritas), 0), COALESCE(MAX(prioritas), 0) FROM %s WHERE no_rawat = ? AND status = ?",
+		table,
+	)
+	var total, distinctPrio, minPrio, maxPrio int
+	if err := tx.QueryRowContext(ctx, query, noRawat, string(status)).Scan(&total, &distinctPrio, &minPrio, &maxPrio); err != nil {
+		return false, err
+	}
+	if total == 0 && expectedCount == 0 {
+		return true, nil
+	}
+	return total == expectedCount && distinctPrio == total && minPrio == 1 && maxPrio == total, nil
+}
+
+func normalizeOrderedKodeRows(ctx context.Context, tx *sql.Tx, table, codeCol, noRawat string, status shared.StatusLanjut) error {
+	rows, err := loadOrderedKodeRows(ctx, tx, table, codeCol, noRawat, status)
+	if err != nil {
+		return err
+	}
+	updateQuery := fmt.Sprintf("UPDATE %s SET prioritas = ? WHERE no_rawat = ? AND %s = ? AND status = ?", table, codeCol)
+	for i, row := range rows {
+		desired := i + 1
+		if row.prioritas == desired {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, updateQuery, desired, noRawat, row.kode, string(status)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *repository) TambahDiagnosa(ctx context.Context, diagnosa DiagnosaPasien) error {
-	query := `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	existing, err := loadOrderedKodeRows(ctx, tx, "diagnosa_pasien", "kd_penyakit", diagnosa.NoRawat, diagnosa.Status)
+	if err != nil {
+		return err
+	}
+	for _, row := range existing {
+		if strings.EqualFold(strings.TrimSpace(row.kode), strings.TrimSpace(diagnosa.Kode)) {
+			return ErrDuplikasiKode
+		}
+	}
+	if len(existing) >= 127 {
+		return ErrBatasPrioritasMaksimal
+	}
+
+	targetPrio := len(existing) + 1
+	if diagnosa.Prioritas >= 1 && diagnosa.Prioritas <= len(existing) {
+		targetPrio = diagnosa.Prioritas
+	}
+
+	updateQuery := "UPDATE diagnosa_pasien SET prioritas = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?"
+	for idx, row := range existing {
+		desired := idx + 1
+		if idx >= targetPrio-1 {
+			desired = idx + 2
+		}
+		if row.prioritas != desired {
+			if _, err := tx.ExecContext(ctx, updateQuery, desired, diagnosa.NoRawat, row.kode, string(diagnosa.Status)); err != nil {
+				return err
+			}
+		}
+	}
+
+	insertQuery := `
 		INSERT INTO diagnosa_pasien (no_rawat, kd_penyakit, status, prioritas, status_penyakit)
 		VALUES (?, ?, ?, ?, ?)
 	`
-	_, err := r.db.ExecContext(ctx, query, diagnosa.NoRawat, diagnosa.Kode, string(diagnosa.Status), diagnosa.Prioritas, diagnosa.StatusPenyakit)
-	return err
+	if _, err := tx.ExecContext(ctx, insertQuery, diagnosa.NoRawat, diagnosa.Kode, string(diagnosa.Status), targetPrio, diagnosa.StatusPenyakit); err != nil {
+		return err
+	}
+
+	ok, err := checkContiguousPrioritas(ctx, tx, "diagnosa_pasien", diagnosa.NoRawat, diagnosa.Status, len(existing)+1)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if err := normalizeOrderedKodeRows(ctx, tx, "diagnosa_pasien", "kd_penyakit", diagnosa.NoRawat, diagnosa.Status); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 func (r *repository) TambahProsedur(ctx context.Context, prosedur ProsedurPasien) error {
-	query := `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	existing, err := loadOrderedKodeRows(ctx, tx, "prosedur_pasien", "kode", prosedur.NoRawat, prosedur.Status)
+	if err != nil {
+		return err
+	}
+	for _, row := range existing {
+		if strings.EqualFold(strings.TrimSpace(row.kode), strings.TrimSpace(prosedur.Kode)) {
+			return ErrDuplikasiKode
+		}
+	}
+	if len(existing) >= 127 {
+		return ErrBatasPrioritasMaksimal
+	}
+
+	targetPrio := len(existing) + 1
+	if prosedur.Prioritas >= 1 && prosedur.Prioritas <= len(existing) {
+		targetPrio = prosedur.Prioritas
+	}
+
+	updateQuery := "UPDATE prosedur_pasien SET prioritas = ? WHERE no_rawat = ? AND kode = ? AND status = ?"
+	for idx, row := range existing {
+		desired := idx + 1
+		if idx >= targetPrio-1 {
+			desired = idx + 2
+		}
+		if row.prioritas != desired {
+			if _, err := tx.ExecContext(ctx, updateQuery, desired, prosedur.NoRawat, row.kode, string(prosedur.Status)); err != nil {
+				return err
+			}
+		}
+	}
+
+	insertQuery := `
 		INSERT INTO prosedur_pasien (no_rawat, kode, status, prioritas)
 		VALUES (?, ?, ?, ?)
 	`
-	_, err := r.db.ExecContext(ctx, query, prosedur.NoRawat, prosedur.Kode, string(prosedur.Status), prosedur.Prioritas)
-	return err
+	if _, err := tx.ExecContext(ctx, insertQuery, prosedur.NoRawat, prosedur.Kode, string(prosedur.Status), targetPrio); err != nil {
+		return err
+	}
+
+	ok, err := checkContiguousPrioritas(ctx, tx, "prosedur_pasien", prosedur.NoRawat, prosedur.Status, len(existing)+1)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if err := normalizeOrderedKodeRows(ctx, tx, "prosedur_pasien", "kode", prosedur.NoRawat, prosedur.Status); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+func moveRowToPosition(existing []kodePrioritasRow, targetIdx, requestedPrio int) ([]kodePrioritasRow, int) {
+	targetPos := requestedPrio
+	if targetPos < 1 {
+		targetPos = 1
+	}
+	if targetPos > len(existing) {
+		targetPos = len(existing)
+	}
+	moved := existing[targetIdx]
+	withoutTarget := make([]kodePrioritasRow, 0, len(existing)-1)
+	withoutTarget = append(withoutTarget, existing[:targetIdx]...)
+	withoutTarget = append(withoutTarget, existing[targetIdx+1:]...)
+
+	finalOrder := make([]kodePrioritasRow, 0, len(existing))
+	finalOrder = append(finalOrder, withoutTarget[:targetPos-1]...)
+	finalOrder = append(finalOrder, moved)
+	finalOrder = append(finalOrder, withoutTarget[targetPos-1:]...)
+	return finalOrder, targetPos
 }
 
 func (r *repository) UpdateDiagnosa(ctx context.Context, noRawat, kode string, status shared.StatusLanjut, prioritas *int, statusPenyakit string) error {
-	var sets []string
-	var args []any
-
-	if prioritas != nil {
-		sets = append(sets, "prioritas = ?")
-		args = append(args, *prioritas)
-	}
-	if statusPenyakit != "" {
-		sets = append(sets, "status_penyakit = ?")
-		args = append(args, statusPenyakit)
-	}
-
-	if len(sets) == 0 {
+	if prioritas == nil && statusPenyakit == "" {
 		return nil
 	}
+	if prioritas == nil {
+		res, err := r.db.ExecContext(
+			ctx,
+			"UPDATE diagnosa_pasien SET status_penyakit = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?",
+			statusPenyakit,
+			noRawat,
+			kode,
+			string(status),
+		)
+		if err != nil {
+			return err
+		}
+		return database.CheckRowsAffected(res)
+	}
 
-	query := fmt.Sprintf("UPDATE diagnosa_pasien SET %s WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?", strings.Join(sets, ", "))
-	args = append(args, noRawat, kode, string(status))
-
-	result, err := r.db.ExecContext(ctx, query, args...)
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return database.CheckRowsAffected(result)
+	defer tx.Rollback()
+
+	existing, err := loadOrderedKodeRows(ctx, tx, "diagnosa_pasien", "kd_penyakit", noRawat, status)
+	if err != nil {
+		return err
+	}
+	targetIdx := -1
+	for i, row := range existing {
+		if strings.EqualFold(strings.TrimSpace(row.kode), strings.TrimSpace(kode)) {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx == -1 {
+		return sql.ErrNoRows
+	}
+
+	finalOrder, targetPos := moveRowToPosition(existing, targetIdx, *prioritas)
+	for i, row := range finalOrder {
+		desired := i + 1
+		if i == targetPos-1 {
+			if statusPenyakit != "" {
+				res, err := tx.ExecContext(
+					ctx,
+					"UPDATE diagnosa_pasien SET prioritas = ?, status_penyakit = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?",
+					desired,
+					statusPenyakit,
+					noRawat,
+					row.kode,
+					string(status),
+				)
+				if err != nil {
+					return err
+				}
+				if err := database.CheckRowsAffected(res); err != nil {
+					return err
+				}
+			} else {
+				res, err := tx.ExecContext(
+					ctx,
+					"UPDATE diagnosa_pasien SET prioritas = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?",
+					desired,
+					noRawat,
+					row.kode,
+					string(status),
+				)
+				if err != nil {
+					return err
+				}
+				if err := database.CheckRowsAffected(res); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if row.prioritas != desired {
+			if _, err := tx.ExecContext(
+				ctx,
+				"UPDATE diagnosa_pasien SET prioritas = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?",
+				desired,
+				noRawat,
+				row.kode,
+				string(status),
+			); err != nil {
+				return err
+			}
+		}
+	}
+
+	ok, err := checkContiguousPrioritas(ctx, tx, "diagnosa_pasien", noRawat, status, len(finalOrder))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if err := normalizeOrderedKodeRows(ctx, tx, "diagnosa_pasien", "kd_penyakit", noRawat, status); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 func (r *repository) UpdateProsedur(ctx context.Context, noRawat, kode string, status shared.StatusLanjut, prioritas int) error {
-	query := "UPDATE prosedur_pasien SET prioritas = ? WHERE no_rawat = ? AND kode = ? AND status = ?"
-	result, err := r.db.ExecContext(ctx, query, prioritas, noRawat, kode, string(status))
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return database.CheckRowsAffected(result)
+	defer tx.Rollback()
+
+	existing, err := loadOrderedKodeRows(ctx, tx, "prosedur_pasien", "kode", noRawat, status)
+	if err != nil {
+		return err
+	}
+	targetIdx := -1
+	for i, row := range existing {
+		if strings.EqualFold(strings.TrimSpace(row.kode), strings.TrimSpace(kode)) {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx == -1 {
+		return sql.ErrNoRows
+	}
+
+	finalOrder, targetPos := moveRowToPosition(existing, targetIdx, prioritas)
+	for i, row := range finalOrder {
+		desired := i + 1
+		if i == targetPos-1 {
+			res, err := tx.ExecContext(
+				ctx,
+				"UPDATE prosedur_pasien SET prioritas = ? WHERE no_rawat = ? AND kode = ? AND status = ?",
+				desired,
+				noRawat,
+				row.kode,
+				string(status),
+			)
+			if err != nil {
+				return err
+			}
+			if err := database.CheckRowsAffected(res); err != nil {
+				return err
+			}
+			continue
+		}
+		if row.prioritas != desired {
+			if _, err := tx.ExecContext(
+				ctx,
+				"UPDATE prosedur_pasien SET prioritas = ? WHERE no_rawat = ? AND kode = ? AND status = ?",
+				desired,
+				noRawat,
+				row.kode,
+				string(status),
+			); err != nil {
+				return err
+			}
+		}
+	}
+
+	ok, err := checkContiguousPrioritas(ctx, tx, "prosedur_pasien", noRawat, status, len(finalOrder))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if err := normalizeOrderedKodeRows(ctx, tx, "prosedur_pasien", "kode", noRawat, status); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 func (r *repository) HapusDiagnosa(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) error {
-	query := "DELETE FROM diagnosa_pasien WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?"
-	result, err := r.db.ExecContext(ctx, query, noRawat, kode, string(status))
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return database.CheckRowsAffected(result)
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, "DELETE FROM diagnosa_pasien WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?", noRawat, kode, string(status))
+	if err != nil {
+		return err
+	}
+	if err := database.CheckRowsAffected(res); err != nil {
+		return err
+	}
+
+	if err := normalizeOrderedKodeRows(ctx, tx, "diagnosa_pasien", "kd_penyakit", noRawat, status); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *repository) HapusProsedur(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) error {
-	query := "DELETE FROM prosedur_pasien WHERE no_rawat = ? AND kode = ? AND status = ?"
-	result, err := r.db.ExecContext(ctx, query, noRawat, kode, string(status))
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return database.CheckRowsAffected(result)
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, "DELETE FROM prosedur_pasien WHERE no_rawat = ? AND kode = ? AND status = ?", noRawat, kode, string(status))
+	if err != nil {
+		return err
+	}
+	if err := database.CheckRowsAffected(res); err != nil {
+		return err
+	}
+
+	if err := normalizeOrderedKodeRows(ctx, tx, "prosedur_pasien", "kode", noRawat, status); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func reorderTable(ctx context.Context, db *sql.DB, table, codeCol, noRawat string, status shared.StatusLanjut, items []ReorderItemRequest) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	existing, err := loadOrderedKodeRows(ctx, tx, table, codeCol, noRawat, status)
+	if err != nil {
+		return err
+	}
+
+	existingMap := make(map[string]kodePrioritasRow, len(existing))
+	for _, row := range existing {
+		existingMap[strings.ToUpper(strings.TrimSpace(row.kode))] = row
+	}
+
+	for _, item := range items {
+		norm := strings.ToUpper(strings.TrimSpace(item.Kode))
+		if _, exists := existingMap[norm]; !exists {
+			return sql.ErrNoRows
+		}
+	}
+	if len(items) != len(existingMap) {
+		return ErrReorderTidakLengkap
+	}
+
+	updateQuery := fmt.Sprintf("UPDATE %s SET prioritas = ? WHERE no_rawat = ? AND %s = ? AND status = ?", table, codeCol)
+	for _, item := range items {
+		row := existingMap[strings.ToUpper(strings.TrimSpace(item.Kode))]
+		res, err := tx.ExecContext(ctx, updateQuery, item.Prioritas, noRawat, row.kode, string(status))
+		if err != nil {
+			return err
+		}
+		if err := database.CheckRowsAffected(res); err != nil {
+			return err
+		}
+	}
+
+	ok, err := checkContiguousPrioritas(ctx, tx, table, noRawat, status, len(items))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrReorderBerubahParalel
+	}
+
+	return tx.Commit()
 }
 
 func (r *repository) ReorderDiagnosa(ctx context.Context, noRawat string, status shared.StatusLanjut, items []ReorderItemRequest) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.PrepareContext(ctx, "UPDATE diagnosa_pasien SET prioritas = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?")
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for _, item := range items {
-		res, err := stmt.ExecContext(ctx, item.Prioritas, noRawat, item.Kode, string(status))
-		if err != nil {
-			return err
-		}
-		if err := database.CheckRowsAffected(res); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+	return reorderTable(ctx, r.db, "diagnosa_pasien", "kd_penyakit", noRawat, status, items)
 }
 
 func (r *repository) ReorderProsedur(ctx context.Context, noRawat string, status shared.StatusLanjut, items []ReorderItemRequest) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.PrepareContext(ctx, "UPDATE prosedur_pasien SET prioritas = ? WHERE no_rawat = ? AND kode = ? AND status = ?")
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for _, item := range items {
-		res, err := stmt.ExecContext(ctx, item.Prioritas, noRawat, item.Kode, string(status))
-		if err != nil {
-			return err
-		}
-		if err := database.CheckRowsAffected(res); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+	return reorderTable(ctx, r.db, "prosedur_pasien", "kode", noRawat, status, items)
 }

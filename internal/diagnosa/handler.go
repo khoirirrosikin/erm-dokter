@@ -1,9 +1,10 @@
 package diagnosa
 
 import (
-	"encoding/json"
 	"net/http"
+	"strings"
 
+	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/crypto"
 	"erm-dokter/internal/pkg/response"
 	"erm-dokter/internal/shared"
@@ -144,8 +145,7 @@ func (h *Handler) TambahDiagnosa(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req TambahDiagnosaRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data diagnosa tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data diagnosa tidak valid") {
 		return
 	}
 
@@ -155,7 +155,13 @@ func (h *Handler) TambahDiagnosa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	diagnosa, err := h.service.TambahDiagnosa(r.Context(), noRawat, status, req)
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	diagnosa, err := h.service.TambahDiagnosa(r.Context(), kodeDokter, noRawat, status, req)
 	if err != nil {
 		apperror.HandleError(w, err)
 		return
@@ -211,8 +217,7 @@ func (h *Handler) UpdateDiagnosa(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdateDiagnosaRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data diagnosa tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data diagnosa tidak valid") {
 		return
 	}
 
@@ -222,7 +227,13 @@ func (h *Handler) UpdateDiagnosa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.UpdateDiagnosa(r.Context(), idDiagnosa, req); err != nil {
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	if err := h.service.UpdateDiagnosa(r.Context(), kodeDokter, idDiagnosa, req); err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
@@ -269,7 +280,13 @@ func (h *Handler) HapusDiagnosa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.HapusDiagnosa(r.Context(), idDiagnosa); err != nil {
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	if err := h.service.HapusDiagnosa(r.Context(), kodeDokter, idDiagnosa); err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
@@ -313,7 +330,7 @@ func (h *Handler) resolveReorderItems(items []ReorderItemRequest, noRawat string
 			if parsedStatus != status {
 				return apperror.NewBusinessError("Status ID " + label + " tidak sesuai dengan status lanjut kunjungan")
 			}
-			if items[i].Kode != "" && items[i].Kode != parsedKode {
+			if items[i].Kode != "" && !strings.EqualFold(items[i].Kode, parsedKode) {
 				return apperror.ValidationError{
 					"items": "Kode tidak sesuai dengan ID " + label + " pada urutan item",
 				}
@@ -321,12 +338,13 @@ func (h *Handler) resolveReorderItems(items []ReorderItemRequest, noRawat string
 			items[i].Kode = parsedKode
 		}
 
-		if seenKode[items[i].Kode] {
+		normKode := strings.ToUpper(strings.TrimSpace(items[i].Kode))
+		if seenKode[normKode] {
 			return apperror.ValidationError{
 				"items": "Item '" + items[i].Kode + "' duplikat dalam urutan",
 			}
 		}
-		seenKode[items[i].Kode] = true
+		seenKode[normKode] = true
 	}
 
 	return nil
@@ -349,8 +367,7 @@ func (h *Handler) ReorderDiagnosa(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ReorderRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data urutan diagnosa tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data urutan diagnosa tidak valid") {
 		return
 	}
 
@@ -365,7 +382,13 @@ func (h *Handler) ReorderDiagnosa(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.ReorderDiagnosa(r.Context(), noRawat, status, req); err != nil {
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	if err := h.service.ReorderDiagnosa(r.Context(), kodeDokter, noRawat, status, req); err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
@@ -390,8 +413,7 @@ func (h *Handler) TambahProsedur(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req TambahProsedurRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data prosedur tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data prosedur tidak valid") {
 		return
 	}
 
@@ -401,7 +423,13 @@ func (h *Handler) TambahProsedur(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prosedur, err := h.service.TambahProsedur(r.Context(), noRawat, status, req)
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	prosedur, err := h.service.TambahProsedur(r.Context(), kodeDokter, noRawat, status, req)
 	if err != nil {
 		apperror.HandleError(w, err)
 		return
@@ -457,8 +485,7 @@ func (h *Handler) UpdateProsedur(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdateProsedurRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data prosedur tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data prosedur tidak valid") {
 		return
 	}
 
@@ -468,7 +495,13 @@ func (h *Handler) UpdateProsedur(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.UpdateProsedur(r.Context(), idProsedur, req); err != nil {
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	if err := h.service.UpdateProsedur(r.Context(), kodeDokter, idProsedur, req); err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
@@ -515,7 +548,13 @@ func (h *Handler) HapusProsedur(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.HapusProsedur(r.Context(), idProsedur); err != nil {
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	if err := h.service.HapusProsedur(r.Context(), kodeDokter, idProsedur); err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
@@ -540,8 +579,7 @@ func (h *Handler) ReorderProsedur(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ReorderRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data urutan prosedur tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data urutan prosedur tidak valid") {
 		return
 	}
 
@@ -556,7 +594,13 @@ func (h *Handler) ReorderProsedur(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.ReorderProsedur(r.Context(), noRawat, status, req); err != nil {
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	if err := h.service.ReorderProsedur(r.Context(), kodeDokter, noRawat, status, req); err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
@@ -581,11 +625,8 @@ func (h *Handler) SimulasiEklaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SimulasiEklaimRequest
-	if r.Body != nil && r.ContentLength > 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			apperror.HandleError(w, apperror.NewBusinessError("Format data simulasi tidak valid"))
-			return
-		}
+	if !shared.DecodeOptionalJSON(w, r, &req, "Format data simulasi tidak valid") {
+		return
 	}
 
 	req.Sanitize()
@@ -594,7 +635,13 @@ func (h *Handler) SimulasiEklaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.service.SimulasiEklaim(r.Context(), noRawat, status, req)
+	kodeDokter, err := middleware.GetKodeDokter(r.Context())
+	if err != nil {
+		apperror.HandleError(w, err)
+		return
+	}
+
+	result, err := h.service.SimulasiEklaim(r.Context(), kodeDokter, noRawat, status, req)
 	if err != nil {
 		apperror.HandleError(w, err)
 		return

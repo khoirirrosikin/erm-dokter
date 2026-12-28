@@ -64,13 +64,16 @@ func (c *RouteConfig) IsProduction() bool {
 }
 
 func (c *RouteConfig) EffectiveClientIPProxies() []string {
-	combined := make([]string, 0, len(c.AllowedIPs)+len(c.TrustedProxies))
-	combined = append(combined, c.AllowedIPs...)
-	combined = append(combined, c.TrustedProxies...)
-	if len(combined) == 0 && !c.IsProduction() {
+	proxies := make([]string, 0, len(c.TrustedProxies))
+	for _, entry := range c.TrustedProxies {
+		if trimmed := strings.TrimSpace(entry); trimmed != "" {
+			proxies = append(proxies, trimmed)
+		}
+	}
+	if len(proxies) == 0 {
 		return []string{"127.0.0.0/8", "::1/128"}
 	}
-	return combined
+	return proxies
 }
 
 func NewRouteConfig(

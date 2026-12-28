@@ -48,15 +48,51 @@ type DataPenilaianMedisRalan struct {
 	KonsultasiRujukan string `json:"konsultasi_rujukan"`
 }
 
-func (d *DataPenilaianMedisRalan) Sanitize() {
-	d.TanggalPenilaian = strings.TrimSpace(d.TanggalPenilaian)
-	if d.TanggalPenilaian == "" {
-		d.TanggalPenilaian = time.Now().Format("2006-01-02 15:04:05")
-	} else if len(d.TanggalPenilaian) == 10 {
-		d.TanggalPenilaian = fmt.Sprintf("%s %s", d.TanggalPenilaian, time.Now().Format("15:04:05"))
-	} else if len(d.TanggalPenilaian) == 16 && strings.Count(d.TanggalPenilaian, ":") == 1 {
-		d.TanggalPenilaian += ":00"
+func sanitizeTanggalPenilaianSimpan(raw string) (string, bool, bool) {
+	val := strings.TrimSpace(raw)
+	now := time.Now()
+	if val == "" {
+		return now.Format("2006-01-02 15:04:05"), true, true
 	}
+	if len(val) == 10 {
+		return fmt.Sprintf("%s %s", val, now.Format("15:04:05")), false, true
+	}
+	if len(val) == 16 && strings.Count(val, ":") == 1 {
+		return val + ":00", false, false
+	}
+	return val, false, false
+}
+
+func sanitizeTanggalPenilaianUpdate(raw string) string {
+	val := strings.TrimSpace(raw)
+	if val == "" {
+		return ""
+	}
+	if len(val) == 10 {
+		return fmt.Sprintf("%s %s", val, time.Now().Format("15:04:05"))
+	}
+	if len(val) == 16 && strings.Count(val, ":") == 1 {
+		return val + ":00"
+	}
+	return val
+}
+
+func validateTanggalPenilaian(val string, wajib bool, errs apperror.ValidationError) {
+	if val == "" {
+		if wajib {
+			errs["tanggal_penilaian"] = "Format tanggal penilaian harus YYYY-MM-DD HH:mm:ss (contoh: 2026-08-31 09:30:00) atau YYYY-MM-DD"
+		}
+		return
+	}
+	if t, err := time.ParseInLocation("2006-01-02 15:04:05", val, time.Local); err != nil {
+		errs["tanggal_penilaian"] = "Format tanggal penilaian harus YYYY-MM-DD HH:mm:ss (contoh: 2026-08-31 09:30:00) atau YYYY-MM-DD"
+	} else if t.After(time.Now().Add(5 * time.Minute)) {
+		errs["tanggal_penilaian"] = "Waktu penilaian medis tidak boleh melebihi waktu saat ini"
+	}
+}
+
+func (d *DataPenilaianMedisRalan) Sanitize() {
+	d.TanggalPenilaian = sanitizeTanggalPenilaianUpdate(d.TanggalPenilaian)
 
 	d.Anamnesis = Anamnesis(strings.TrimSpace(string(d.Anamnesis)))
 	if d.Anamnesis == "" {
@@ -129,6 +165,10 @@ func (d *DataPenilaianMedisRalan) Sanitize() {
 }
 
 func (d *DataPenilaianMedisRalan) Validate(errs apperror.ValidationError) {
+	d.validate(true, errs)
+}
+
+func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs apperror.ValidationError) {
 	if d.KeluhanUtama == "" {
 		errs["keluhan_utama"] = "Keluhan utama wajib diisi"
 	} else if len(d.KeluhanUtama) > 2000 {
@@ -232,11 +272,7 @@ func (d *DataPenilaianMedisRalan) Validate(errs apperror.ValidationError) {
 		errs["kulit"] = "Status pemeriksaan kulit tidak valid"
 	}
 
-	if t, err := time.ParseInLocation("2006-01-02 15:04:05", d.TanggalPenilaian, time.Local); err != nil {
-		errs["tanggal_penilaian"] = "Format tanggal penilaian harus YYYY-MM-DD HH:mm:ss (contoh: 2026-08-31 09:30:00) atau YYYY-MM-DD"
-	} else if t.After(time.Now()) {
-		errs["tanggal_penilaian"] = "Waktu penilaian medis tidak boleh melebihi waktu saat ini"
-	}
+	validateTanggalPenilaian(d.TanggalPenilaian, wajibTanggal, errs)
 
 	if d.Diagnosis == "" {
 		errs["diagnosis"] = "Diagnosis wajib diisi"
@@ -265,10 +301,14 @@ type PenilaianMedisRalan struct {
 type SimpanPenilaianMedisRalanRequest struct {
 	NoRawat string `json:"no_rawat"`
 	DataPenilaianMedisRalan
+
+	tanggalDefaultOtomatis bool
+	jamDefaultOtomatis     bool
 }
 
 func (req *SimpanPenilaianMedisRalanRequest) Sanitize() {
 	req.NoRawat = strings.TrimSpace(req.NoRawat)
+	req.TanggalPenilaian, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis = sanitizeTanggalPenilaianSimpan(req.TanggalPenilaian)
 	req.DataPenilaianMedisRalan.Sanitize()
 }
 
@@ -279,7 +319,7 @@ func (req *SimpanPenilaianMedisRalanRequest) Validate() apperror.ValidationError
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
 	}
 
-	req.DataPenilaianMedisRalan.Validate(errs)
+	req.DataPenilaianMedisRalan.validate(true, errs)
 	if len(errs) > 0 {
 		return errs
 	}
@@ -297,7 +337,7 @@ func (req *UpdatePenilaianMedisRalanRequest) Sanitize() {
 func (req *UpdatePenilaianMedisRalanRequest) Validate() apperror.ValidationError {
 	errs := make(apperror.ValidationError)
 
-	req.DataPenilaianMedisRalan.Validate(errs)
+	req.DataPenilaianMedisRalan.validate(false, errs)
 	if len(errs) > 0 {
 		return errs
 	}

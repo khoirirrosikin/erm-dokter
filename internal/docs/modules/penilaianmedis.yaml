@@ -2913,7 +2913,7 @@ components:
                     example: "2026/04/22/000001"
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -3032,7 +3032,7 @@ components:
             properties:
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -3285,7 +3285,7 @@ components:
                     example: "2026/04/22/000002"
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -3407,7 +3407,7 @@ components:
             properties:
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -3676,7 +3676,7 @@ components:
                     example: "2026/04/22/000003"
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -3813,7 +3813,7 @@ components:
             properties:
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -4116,7 +4116,7 @@ components:
                     example: "2026/04/22/000004"
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -4270,7 +4270,7 @@ components:
             properties:
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -4598,7 +4598,7 @@ components:
                     example: "2026/04/22/000005"
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string
@@ -4760,7 +4760,7 @@ components:
             properties:
                 tanggal_penilaian:
                     type: string
-                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Kosong saat simpan akan diisi waktu sekarang.
+                    description: Format YYYY-MM-DD HH:mm:ss atau YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-04-22 09:30:00"
                 anamnesis:
                     type: string

@@ -2427,3 +2427,78 @@ func TestSimpanPenilaianMedis_RejectsBatalVisit(t *testing.T) {
 		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
 	}
 }
+
+func TestService_PenilaianMedis_Bug35_PutPreservesTimestampAndPostAutoClampsPostKRS(t *testing.T) {
+	now := time.Now()
+	oldReg := now.Add(-5 * 24 * time.Hour)
+	checkout := now.Add(-12 * time.Hour)
+	noRawat := "2026/11/20/000001"
+	expectedClamped := checkout.Format("2006-01-02 15:04:05")
+
+	rj := &mockRawatJalanService{
+		tglReg: oldReg.Format("2006-01-02"),
+		jamReg: oldReg.Format("15:04:05"),
+		exists: true,
+	}
+	ri := &mockRawatInapService{
+		cekStatusKamarInapFunc: func(ctx context.Context, _ string) (bool, bool, error) {
+			return false, true, nil
+		},
+		getWaktuKeluarTerakhirFunc: func(ctx context.Context, _ string) (string, string, error) {
+			return checkout.Format("2006-01-02"), checkout.Format("15:04:05"), nil
+		},
+	}
+
+	t.Run("PUT tanpa tanggal_penilaian pada masa tenggang pasca-KRS berhasil dan meneruskan string kosong ke repository", func(t *testing.T) {
+		histTime := checkout.Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
+		repo := &mockRepository{
+			detailRanapData: &PenilaianMedisRanap{
+				NoRawat:                 noRawat,
+				KodeDokter:              "DR001",
+				NamaDokter:              "dr. Budi",
+				DataPenilaianMedisRanap: DataPenilaianMedisRanap{TanggalPenilaian: histTime},
+			},
+		}
+		svc := NewService(repo, rj, ri, 48, logger.New())
+
+		req := UpdatePenilaianMedisRanapRequest{
+			DataPenilaianMedisRanap: DataPenilaianMedisRanap{
+				KeluhanUtama: "Sesak berkurang",
+				Diagnosis:    "Pneumonia perbaikan",
+				TataLaksana:  "Terapi pulang",
+			},
+		}
+		req.Sanitize()
+
+		if _, err := svc.UpdatePenilaianMedisRanap(context.Background(), "DR001", noRawat, req); err != nil {
+			t.Fatalf("expected UpdatePenilaianMedisRanap post-KRS without tanggal_penilaian to succeed, got %v", err)
+		}
+		if repo.updateRanapCalledReq.TanggalPenilaian != "" {
+			t.Fatalf("expected empty TanggalPenilaian forwarded to repo, got %q", repo.updateRanapCalledReq.TanggalPenilaian)
+		}
+	})
+
+	t.Run("POST tanpa tanggal_penilaian pada masa tenggang pasca-KRS otomatis clamp ke waktu keluar (Opsi B)", func(t *testing.T) {
+		repo := &mockRepository{
+			detailRanapData: &PenilaianMedisRanap{NoRawat: noRawat, KodeDokter: "DR001"},
+		}
+		svc := NewService(repo, rj, ri, 48, logger.New())
+
+		req := SimpanPenilaianMedisRanapRequest{
+			NoRawat: noRawat,
+			DataPenilaianMedisRanap: DataPenilaianMedisRanap{
+				KeluhanUtama: "Sesak",
+				Diagnosis:    "Pneumonia",
+				TataLaksana:  "Ceftriaxone",
+			},
+		}
+		req.Sanitize()
+
+		if _, err := svc.SimpanPenilaianMedisRanap(context.Background(), "DR001", noRawat, req); err != nil {
+			t.Fatalf("expected SimpanPenilaianMedisRanap post-KRS with omitted tanggal_penilaian to auto-clamp, got %v", err)
+		}
+		if repo.simpanRanapCalledReq.TanggalPenilaian != expectedClamped {
+			t.Fatalf("expected clamped TanggalPenilaian %q, got %q", expectedClamped, repo.simpanRanapCalledReq.TanggalPenilaian)
+		}
+	})
+}

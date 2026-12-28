@@ -281,7 +281,8 @@ func (r *repository) SimpanPemeriksaan(ctx context.Context, kodeDokter string, s
 
 const updatePemeriksaanRalan = `
 	UPDATE pemeriksaan_ralan SET
-		tgl_perawatan = ?, jam_rawat = ?,
+		tgl_perawatan = COALESCE(NULLIF(?, ''), tgl_perawatan),
+		jam_rawat = COALESCE(NULLIF(?, ''), jam_rawat),
 		suhu_tubuh = ?, tensi = ?, nadi = ?, respirasi = ?,
 		tinggi = ?, berat = ?, spo2 = ?, gcs = ?, kesadaran = ?,
 		keluhan = ?, pemeriksaan = ?, alergi = ?, lingkar_perut = ?,
@@ -291,7 +292,8 @@ const updatePemeriksaanRalan = `
 
 const updatePemeriksaanRanap = `
 	UPDATE pemeriksaan_ranap SET
-		tgl_perawatan = ?, jam_rawat = ?,
+		tgl_perawatan = COALESCE(NULLIF(?, ''), tgl_perawatan),
+		jam_rawat = COALESCE(NULLIF(?, ''), jam_rawat),
 		suhu_tubuh = ?, tensi = ?, nadi = ?, respirasi = ?,
 		tinggi = ?, berat = ?, spo2 = ?, gcs = ?, kesadaran = ?,
 		keluhan = ?, pemeriksaan = ?, alergi = ?,

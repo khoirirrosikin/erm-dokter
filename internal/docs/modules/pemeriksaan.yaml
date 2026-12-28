@@ -852,11 +852,11 @@ components:
             properties:
                 tanggal_pemeriksaan:
                     type: string
-                    description: Format YYYY-MM-DD. Kosong saat simpan akan diisi otomatis waktu sekarang.
+                    description: Format YYYY-MM-DD. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "2026-08-24"
                 jam_pemeriksaan:
                     type: string
-                    description: Format HH:mm:ss. Kosong saat simpan akan diisi otomatis waktu sekarang.
+                    description: Format HH:mm:ss atau HH:mm. Saat simpan (POST), jika kosong diisi waktu sekarang (atau disesuaikan ke waktu keluar kamar inap bila dalam masa tenggang pasca-KRS); saat ubah (PUT), jika kosong nilai di database dipertahankan.
                     example: "10:30:00"
                 suhu_tubuh:
                     type: string

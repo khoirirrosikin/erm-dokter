@@ -191,6 +191,9 @@ func TestRepository_DateFormattingOnLabQueries(t *testing.T) {
 		repo := NewRepository(db)
 
 		wantExprs := []string{
+			"COALESCE(DATE_FORMAT(pl.tgl_permintaan, '%Y-%m-%d'), '') AS tgl_permintaan",
+			"COALESCE(DATE_FORMAT(pl.tgl_sampel, '%Y-%m-%d'), '') AS tgl_sampel",
+			"COALESCE(DATE_FORMAT(pl.tgl_hasil, '%Y-%m-%d'), '') AS tgl_hasil",
 			"COALESCE(DATE_FORMAT(pl.pengambilan_bahan, '%Y-%m-%d'), '') AS pengambilan_bahan",
 			"COALESCE(DATE_FORMAT(pl.tanggal_pa_sebelumnya, '%Y-%m-%d'), '') AS tanggal_pa_sebelumnya",
 		}
@@ -212,6 +215,48 @@ func TestRepository_DateFormattingOnLabQueries(t *testing.T) {
 			t.Fatalf("expected sql.ErrNoRows, got %v", err)
 		}
 		assertDateFormatSQL(t, capturedSelect, wantExprs...)
+	})
+
+	t.Run("Permintaan Lab PK and MB wrap DATE_FORMAT with COALESCE", func(t *testing.T) {
+		var capturedSelect string
+		cols := []string{
+			"no_permintaan", "no_rawat", "tgl_permintaan", "jam_permintaan",
+			"tgl_sampel", "jam_sampel", "tgl_hasil", "jam_hasil",
+			"dokter_perujuk", "nama_dokter_perujuk", "status", "informasi_tambahan",
+			"diagnosa_klinis",
+		}
+		db := newStubLabDB(t, func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			if strings.Contains(query, "COUNT(") {
+				return []string{"total"}, [][]driver.Value{{int64(1)}}, nil
+			}
+			capturedSelect = query
+			return cols, nil, nil
+		})
+		repo := NewRepository(db)
+
+		wantExprs := []string{
+			"COALESCE(DATE_FORMAT(pl.tgl_permintaan, '%Y-%m-%d'), '') AS tgl_permintaan",
+			"COALESCE(DATE_FORMAT(pl.tgl_sampel, '%Y-%m-%d'), '') AS tgl_sampel",
+			"COALESCE(DATE_FORMAT(pl.tgl_hasil, '%Y-%m-%d'), '') AS tgl_hasil",
+		}
+
+		for _, fn := range []struct {
+			name string
+			run  func() error
+		}{
+			{"DaftarPermintaanLabPK", func() error { _, err := repo.DaftarPermintaanLabPK(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan); return err }},
+			{"DaftarPermintaanLabPKByRM", func() error { _, _, err := repo.DaftarPermintaanLabPKByRM(ctx, "000001", shared.StatusLanjutRawatJalan, filter); return err }},
+			{"DetailPermintaanLabPK", func() error { _, err := repo.DetailPermintaanLabPK(ctx, "PK01"); if errors.Is(err, sql.ErrNoRows) { return nil }; return err }},
+			{"DaftarPermintaanLabMB", func() error { _, err := repo.DaftarPermintaanLabMB(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan); return err }},
+			{"DaftarPermintaanLabMBByRM", func() error { _, _, err := repo.DaftarPermintaanLabMBByRM(ctx, "000001", shared.StatusLanjutRawatJalan, filter); return err }},
+			{"DetailPermintaanLabMB", func() error { _, err := repo.DetailPermintaanLabMB(ctx, "MB01"); if errors.Is(err, sql.ErrNoRows) { return nil }; return err }},
+		} {
+			capturedSelect = ""
+			if err := fn.run(); err != nil {
+				t.Fatalf("%s unexpected error: %v", fn.name, err)
+			}
+			assertDateFormatSQL(t, capturedSelect, wantExprs...)
+		}
 	})
 }
 

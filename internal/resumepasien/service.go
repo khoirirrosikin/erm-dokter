@@ -122,31 +122,32 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 			return nil
 		}
 
-		infoKamar, err := s.repo.GetInfoKamarInap(ctx, noRawat)
+		tglKeluar, jamKeluar, err := s.rawatInapService.GetWaktuKeluarTerakhir(ctx, noRawat)
 		if err != nil {
-			s.log.Error("Gagal mengambil info kamar inap untuk no_rawat %s: %v", noRawat, err)
+			s.log.Error("Gagal mengambil waktu keluar kamar inap untuk no_rawat %s: %v", noRawat, err)
+			return err
+		}
+		if tglKeluar == "" {
+			return apperror.NewBusinessError("Pasien sudah keluar dari kamar inap")
+		}
+
+		jamKeluarNorm := strings.TrimSpace(jamKeluar)
+		if jamKeluarNorm == "" {
+			jamKeluarNorm = "23:59:59"
+		}
+
+		waktuKeluar, err := shared.ParseWaktu(tglKeluar, jamKeluarNorm)
+		if err != nil {
+			s.log.Error("Gagal parse waktu keluar kamar inap no_rawat %s (%s %s): %v", noRawat, tglKeluar, jamKeluarNorm, err)
 			return err
 		}
 
-		if infoKamar != nil && infoKamar.TanggalKeluar != "" {
-			jamKeluar := strings.TrimSpace(infoKamar.JamKeluar)
-			if jamKeluar == "" {
-				jamKeluar = "00:00:00"
-			}
-
-			waktuKeluar, err := shared.ParseWaktu(infoKamar.TanggalKeluar, jamKeluar)
-			if err != nil {
-				s.log.Error("Gagal parse waktu keluar kamar inap no_rawat %s (%s %s): %v", noRawat, infoKamar.TanggalKeluar, jamKeluar, err)
-				return err
-			}
-
-			batasWaktu := waktuKeluar.Add(time.Duration(s.maxEditJam) * time.Hour)
-			if time.Now().After(batasWaktu) {
-				return apperror.NewForbiddenError(
-					fmt.Sprintf("Resume pasien rawat inap tidak dapat %s, melewati batas %d jam setelah pasien pulang", aksi, s.maxEditJam),
-					fmt.Sprintf("Resume pasien rawat inap no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari waktu pulang (%s)", noRawat, aksi, s.maxEditJam, waktuKeluar.Format("2006-01-02 15:04:05")),
-				)
-			}
+		batasWaktu := waktuKeluar.Add(time.Duration(s.maxEditJam) * time.Hour)
+		if time.Now().After(batasWaktu) {
+			return apperror.NewForbiddenError(
+				fmt.Sprintf("Resume pasien rawat inap tidak dapat %s, melewati batas %d jam setelah pasien pulang", aksi, s.maxEditJam),
+				fmt.Sprintf("Resume pasien rawat inap no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari waktu pulang (%s)", noRawat, aksi, s.maxEditJam, waktuKeluar.Format("2006-01-02 15:04:05")),
+			)
 		}
 		return nil
 	}

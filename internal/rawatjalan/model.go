@@ -78,6 +78,25 @@ type InfoPanggilAntrean struct {
 	KodePoliRujukan   string
 }
 
+type InfoUpdateStatusKunjungan struct {
+	TanggalRegistrasi string
+	JamRegistrasi     string
+	StatusPemeriksaan string
+	StatusLanjut      string
+	KodePenjamin      string
+	StatusBayar       string
+	KodeDokterAsal    string
+	IsDokterRujukan   bool
+	HasKamarInap      bool
+}
+
+type RingkasanTransaksiKunjungan struct {
+	HasRujukanInternal bool
+	HasResep           bool
+	HasRadiologi       bool
+	HasLab             bool
+}
+
 type OpsiReferensi struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
@@ -96,9 +115,13 @@ type FilterAntreanDokter struct {
 	Limit             int                 `json:"limit,omitempty"`
 }
 
+const MaxPageAntrean = 10000
+
 func (f *FilterAntreanDokter) Sanitize() {
 	if f.Page <= 0 {
 		f.Page = 1
+	} else if f.Page > MaxPageAntrean {
+		f.Page = MaxPageAntrean
 	}
 	if f.Limit <= 0 {
 		f.Limit = 20

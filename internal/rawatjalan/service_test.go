@@ -17,14 +17,16 @@ import (
 )
 
 type mockRepository struct {
-	daftarAntreanFunc          func(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, int, error)
-	detailKunjunganFunc        func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.KunjunganRawatJalan, error)
-	riwayatKunjunganPasienFunc func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
-	getInfoRegistrasiFunc       func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
-	getInfoPanggilAntreanFunc   func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error)
-	getKodePoliByNoRawatFunc    func(ctx context.Context, noRawat string, kodeDokter string) (string, error)
-	cekAksesKunjunganFunc      func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
-	updateStatusPemeriksaanFunc func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error
+	daftarAntreanFunc            func(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, int, error)
+	detailKunjunganFunc          func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.KunjunganRawatJalan, error)
+	riwayatKunjunganPasienFunc   func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
+	getInfoRegistrasiFunc        func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
+	getInfoPanggilAntreanFunc    func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error)
+	getInfoUpdateStatusFunc      func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error)
+	cekTransaksiAktifFunc        func(ctx context.Context, noRawat string) (*rawatjalan.RingkasanTransaksiKunjungan, error)
+	getKodePoliByNoRawatFunc     func(ctx context.Context, noRawat string, kodeDokter string) (string, error)
+	cekAksesKunjunganFunc        func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
+	updateStatusPemeriksaanFunc  func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error
 }
 
 func (m *mockRepository) DaftarAntreanDokter(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, int, error) {
@@ -76,6 +78,29 @@ func (m *mockRepository) GetInfoPanggilAntrean(ctx context.Context, noRawat stri
 		KodeDokterAsal:    kodeDokter,
 		KodePoliAsal:      "U0001",
 	}, nil
+}
+
+func (m *mockRepository) GetInfoUpdateStatusKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+	if m.getInfoUpdateStatusFunc != nil {
+		return m.getInfoUpdateStatusFunc(ctx, noRawat, kodeDokter)
+	}
+	now := time.Now().Add(-15 * time.Minute)
+	return &rawatjalan.InfoUpdateStatusKunjungan{
+		TanggalRegistrasi: now.Format("2006-01-02"),
+		JamRegistrasi:     now.Format("15:04:05"),
+		StatusPemeriksaan: "Belum",
+		StatusLanjut:      "Ralan",
+		KodePenjamin:      "UMU",
+		StatusBayar:       "Belum Bayar",
+		KodeDokterAsal:    kodeDokter,
+	}, nil
+}
+
+func (m *mockRepository) CekTransaksiAktifKunjungan(ctx context.Context, noRawat string) (*rawatjalan.RingkasanTransaksiKunjungan, error) {
+	if m.cekTransaksiAktifFunc != nil {
+		return m.cekTransaksiAktifFunc(ctx, noRawat)
+	}
+	return &rawatjalan.RingkasanTransaksiKunjungan{}, nil
 }
 
 func (m *mockRepository) GetKodePoliByNoRawat(ctx context.Context, noRawat string, kodeDokter string) (string, error) {
@@ -620,10 +645,27 @@ func TestService_UpdateStatusPasien(t *testing.T) {
 	log := logger.New()
 	ctx := context.Background()
 
-	t.Run("Sukses Update Status", func(t *testing.T) {
+	freshInfo := func(dokterAsal string, mutators ...func(*rawatjalan.InfoUpdateStatusKunjungan)) *rawatjalan.InfoUpdateStatusKunjungan {
+		now := time.Now().Add(-30 * time.Minute)
+		info := &rawatjalan.InfoUpdateStatusKunjungan{
+			TanggalRegistrasi: now.Format("2006-01-02"),
+			JamRegistrasi:     now.Format("15:04:05"),
+			StatusPemeriksaan: "Belum",
+			StatusLanjut:      "Ralan",
+			KodePenjamin:      "UMU",
+			StatusBayar:       "Belum Bayar",
+			KodeDokterAsal:    dokterAsal,
+		}
+		for _, fn := range mutators {
+			fn(info)
+		}
+		return info
+	}
+
+	t.Run("Sukses Update Status Oleh Dokter Utama", func(t *testing.T) {
 		repo := &mockRepository{
-			cekAksesKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
-				return true, true, nil
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001"), nil
 			},
 			updateStatusPemeriksaanFunc: func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error {
 				if status != rawatjalan.StatusSudah {
@@ -641,101 +683,305 @@ func TestService_UpdateStatusPasien(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if hasil == nil {
-			t.Fatal("expected non-nil result")
-		}
-		if hasil.NoRawat != "2026/09/04/000001" {
-			t.Errorf("expected NoRawat 2026/09/04/000001, got %s", hasil.NoRawat)
-		}
-		if hasil.StatusPemeriksaan != rawatjalan.StatusSudah {
-			t.Errorf("expected StatusPemeriksaan %s, got %s", rawatjalan.StatusSudah, hasil.StatusPemeriksaan)
+		if hasil == nil || hasil.NoRawat != "2026/09/04/000001" || hasil.StatusPemeriksaan != rawatjalan.StatusSudah {
+			t.Fatalf("unexpected result: %+v", hasil)
 		}
 	})
 
-	t.Run("Nomor Rawat Kosong", func(t *testing.T) {
+	t.Run("Nomor Rawat Kosong & Kode Dokter Kosong", func(t *testing.T) {
 		svc := rawatjalan.NewService(&mockRepository{}, log)
-		_, err := svc.UpdateStatusPasien(ctx, "   ", "D001", rawatjalan.UpdateStatusPasienRequest{
+		if _, err := svc.UpdateStatusPasien(ctx, "   ", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusSudah,
+		}); err == nil {
+			t.Fatal("expected business error for empty no_rawat")
+		}
+
+		var forbidden *apperror.ForbiddenError
+		_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "   ", rawatjalan.UpdateStatusPasienRequest{
 			StatusPemeriksaan: rawatjalan.StatusSudah,
 		})
-		if err == nil {
-			t.Fatal("expected business error for empty no_rawat")
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError for empty kodeDokter, got %T (%v)", err, err)
 		}
 	})
 
 	t.Run("Kunjungan Tidak Ditemukan", func(t *testing.T) {
 		repo := &mockRepository{
-			cekAksesKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
-				return false, false, nil
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return nil, nil
 			},
 		}
 		svc := rawatjalan.NewService(repo, log)
 		_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
 			StatusPemeriksaan: rawatjalan.StatusSudah,
 		})
-		if err == nil {
-			t.Fatal("expected not found error")
+		var notFound *apperror.NotFoundError
+		if !errors.As(err, &notFound) {
+			t.Fatalf("expected *apperror.NotFoundError, got %T (%v)", err, err)
 		}
 	})
 
 	t.Run("Dokter Tidak Berwenang", func(t *testing.T) {
 		repo := &mockRepository{
-			cekAksesKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
-				return true, false, nil
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001"), nil
 			},
 		}
 		svc := rawatjalan.NewService(repo, log)
 		_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "D999", rawatjalan.UpdateStatusPasienRequest{
 			StatusPemeriksaan: rawatjalan.StatusSudah,
 		})
-		if err == nil {
-			t.Fatal("expected forbidden error")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError, got %T (%v)", err, err)
 		}
 	})
 
-	t.Run("Error Pada CekAkses Repo", func(t *testing.T) {
-		repo := &mockRepository{
-			cekAksesKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
-				return false, false, io.ErrUnexpectedEOF
+	t.Run("Jadwal Masa Depan (400) & Melewati Batas MAX_EDIT_REKAM_MEDIS_JAM (403)", func(t *testing.T) {
+		tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+		repoFuture := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.TanggalRegistrasi = tomorrow
+					i.JamRegistrasi = "08:00:00"
+				}), nil
 			},
 		}
-		svc := rawatjalan.NewService(repo, log)
-		_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+		svcFuture := rawatjalan.NewService(repoFuture, log)
+		_, err := svcFuture.UpdateStatusPasien(ctx, "2026/09/05/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
 			StatusPemeriksaan: rawatjalan.StatusSudah,
 		})
-		if err == nil {
-			t.Fatal("expected repo error")
+		var bizErr *apperror.BusinessError
+		if !errors.As(err, &bizErr) {
+			t.Fatalf("expected *apperror.BusinessError for future booking, got %T (%v)", err, err)
 		}
-	})
 
-	t.Run("Error Pada UpdateStatus Repo", func(t *testing.T) {
-		repo := &mockRepository{
-			cekAksesKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
-				return true, true, nil
-			},
-			updateStatusPemeriksaanFunc: func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error {
-				return io.ErrClosedPipe
+		expired := time.Now().Add(-49 * time.Hour)
+		repoExpired := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.TanggalRegistrasi = expired.Format("2006-01-02")
+					i.JamRegistrasi = expired.Format("15:04:05")
+				}), nil
 			},
 		}
-		svc := rawatjalan.NewService(repo, log)
-		_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+		svcExpired := rawatjalan.NewServiceWithMaxEditJam(repoExpired, log, 48)
+		_, err = svcExpired.UpdateStatusPasien(ctx, "2026/09/01/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
 			StatusPemeriksaan: rawatjalan.StatusSudah,
 		})
-		if err == nil {
-			t.Fatal("expected repo error")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError for expired visit, got %T (%v)", err, err)
 		}
 	})
 
-	t.Run("ErrNoRows Pada UpdateStatus Repo Dipetakan Ke NotFoundError", func(t *testing.T) {
-		repo := &mockRepository{
-			cekAksesKunjunganFunc: func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
-				return true, true, nil
+	t.Run("Kunci Sudah Bayar: BPJS Terkunci Semua Status, Umum Sudah Bayar Hanya Ditolak Ke Batal", func(t *testing.T) {
+		repoBPJ := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.KodePenjamin = "BPJ"
+					i.StatusBayar = "Sudah Bayar"
+				}), nil
+			},
+		}
+		svcBPJ := rawatjalan.NewServiceWithConfig(repoBPJ, log, 48, "", "BPJ")
+		_, err := svcBPJ.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusSudah,
+		})
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError for paid BPJS, got %T (%v)", err, err)
+		}
+
+		repoUmum := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.KodePenjamin = "UMU"
+					i.StatusBayar = "Sudah Bayar"
+				}), nil
+			},
+		}
+		svcUmum := rawatjalan.NewServiceWithConfig(repoUmum, log, 48, "", "BPJ")
+		if _, err := svcUmum.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusSudah,
+		}); err != nil {
+			t.Fatalf("expected paid Umum patient to allow Sudah, got %v", err)
+		}
+
+		_, err = svcUmum.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusBatal,
+		})
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError when cancelling paid Umum visit, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Dokter Konsulen Boleh Sudah/Dirawat Tapi Ditolak Batal & Ditolak Memulihkan Kunjungan Batal; Dokter Utama Bisa Memulihkan Batal", func(t *testing.T) {
+		repoKonsulen := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.IsDokterRujukan = true
+				}), nil
+			},
+		}
+		svcKonsulen := rawatjalan.NewService(repoKonsulen, log)
+
+		if _, err := svcKonsulen.UpdateStatusPasien(ctx, "2026/09/04/000001", "D002", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusDirawat,
+		}); err != nil {
+			t.Fatalf("expected consultant doctor to succeed updating to Dirawat, got %v", err)
+		}
+
+		var forbidden *apperror.ForbiddenError
+		_, err := svcKonsulen.UpdateStatusPasien(ctx, "2026/09/04/000001", "D002", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusBatal,
+		})
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected *apperror.ForbiddenError when consultant attempts Batal, got %T (%v)", err, err)
+		}
+
+		repoBatal := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.StatusPemeriksaan = "Batal"
+					i.IsDokterRujukan = kodeDokter == "D002"
+				}), nil
+			},
+		}
+		svcBatal := rawatjalan.NewService(repoBatal, log)
+		_, err = svcBatal.UpdateStatusPasien(ctx, "2026/09/04/000001", "D002", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusBelum,
+		})
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected consultant to be forbidden from recovering Batal visit, got %T (%v)", err, err)
+		}
+
+		if _, err := svcBatal.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusBelum,
+		}); err != nil {
+			t.Fatalf("expected main doctor to recover accidental Batal within time window, got %v", err)
+		}
+	})
+
+	t.Run("Pasien Ranap Boleh Belum->Dirawat Dalam 48 Jam Tapi Ditolak Ke Batal", func(t *testing.T) {
+		repoRanap := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001", func(i *rawatjalan.InfoUpdateStatusKunjungan) {
+					i.StatusLanjut = "Ranap"
+					i.HasKamarInap = true
+				}), nil
+			},
+		}
+		svcRanap := rawatjalan.NewService(repoRanap, log)
+
+		if _, err := svcRanap.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusDirawat,
+		}); err != nil {
+			t.Fatalf("expected Ranap visit within 48h to allow updating to Dirawat, got %v", err)
+		}
+
+		var bizErr *apperror.BusinessError
+		_, err := svcRanap.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusBatal,
+		})
+		if !errors.As(err, &bizErr) {
+			t.Fatalf("expected *apperror.BusinessError when cancelling Ranap visit, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Penolakan Batal Saat Ada Transaksi Aktif & Simulasi Race Condition Atomik", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			ringkasan rawatjalan.RingkasanTransaksiKunjungan
+			substring string
+		}{
+			{"Rujukan Internal", rawatjalan.RingkasanTransaksiKunjungan{HasRujukanInternal: true}, "rujukan internal"},
+			{"Resep Obat", rawatjalan.RingkasanTransaksiKunjungan{HasResep: true}, "resep obat"},
+			{"Radiologi", rawatjalan.RingkasanTransaksiKunjungan{HasRadiologi: true}, "radiologi"},
+			{"Laboratorium", rawatjalan.RingkasanTransaksiKunjungan{HasLab: true}, "laboratorium"},
+		}
+
+		for _, tc := range cases {
+			repo := &mockRepository{
+				getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+					return freshInfo("D001"), nil
+				},
+				cekTransaksiAktifFunc: func(ctx context.Context, noRawat string) (*rawatjalan.RingkasanTransaksiKunjungan, error) {
+					cp := tc.ringkasan
+					return &cp, nil
+				},
+			}
+			svc := rawatjalan.NewService(repo, log)
+			_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+				StatusPemeriksaan: rawatjalan.StatusBatal,
+			})
+			var bizErr *apperror.BusinessError
+			if !errors.As(err, &bizErr) || !strings.Contains(strings.ToLower(err.Error()), tc.substring) {
+				t.Fatalf("[%s] expected BusinessError containing %q, got %T (%v)", tc.name, tc.substring, err, err)
+			}
+		}
+
+		var txCalls int
+		repoRace := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001"), nil
+			},
+			cekTransaksiAktifFunc: func(ctx context.Context, noRawat string) (*rawatjalan.RingkasanTransaksiKunjungan, error) {
+				txCalls++
+				if txCalls == 1 {
+					return &rawatjalan.RingkasanTransaksiKunjungan{}, nil
+				}
+				return &rawatjalan.RingkasanTransaksiKunjungan{HasResep: true}, nil
 			},
 			updateStatusPemeriksaanFunc: func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error {
 				return sql.ErrNoRows
 			},
 		}
-		svc := rawatjalan.NewService(repo, log)
-		_, err := svc.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+		svcRace := rawatjalan.NewService(repoRace, log)
+		_, err := svcRace.UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusBatal,
+		})
+		var bizErr *apperror.BusinessError
+		if !errors.As(err, &bizErr) || !strings.Contains(strings.ToLower(err.Error()), "resep obat") {
+			t.Fatalf("expected race resolution BusinessError mentioning resep obat, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("Error Pada Info Repo, Update Repo, & ErrNoRows Non-Batal Dipetakan Ke NotFoundError", func(t *testing.T) {
+		repoInfoErr := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return nil, io.ErrUnexpectedEOF
+			},
+		}
+		if _, err := rawatjalan.NewService(repoInfoErr, log).UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusSudah,
+		}); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("expected io.ErrUnexpectedEOF, got %v", err)
+		}
+
+		repoUpdateErr := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001"), nil
+			},
+			updateStatusPemeriksaanFunc: func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error {
+				return io.ErrClosedPipe
+			},
+		}
+		if _, err := rawatjalan.NewService(repoUpdateErr, log).UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
+			StatusPemeriksaan: rawatjalan.StatusSudah,
+		}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("expected io.ErrClosedPipe, got %v", err)
+		}
+
+		repoNotFound := &mockRepository{
+			getInfoUpdateStatusFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoUpdateStatusKunjungan, error) {
+				return freshInfo("D001"), nil
+			},
+			updateStatusPemeriksaanFunc: func(ctx context.Context, noRawat string, status rawatjalan.StatusPemeriksaan) error {
+				return sql.ErrNoRows
+			},
+		}
+		_, err := rawatjalan.NewService(repoNotFound, log).UpdateStatusPasien(ctx, "2026/09/04/000001", "D001", rawatjalan.UpdateStatusPasienRequest{
 			StatusPemeriksaan: rawatjalan.StatusSudah,
 		})
 		var notFound *apperror.NotFoundError
@@ -754,6 +1000,14 @@ func TestService_CekAksesKunjungan(t *testing.T) {
 		_, _, err := svc.CekAksesKunjungan(ctx, "   ", "D001")
 		if err == nil {
 			t.Fatal("expected BusinessError for empty no_rawat")
+		}
+	})
+
+	t.Run("Fail-closed when kode_dokter is empty", func(t *testing.T) {
+		svc := rawatjalan.NewService(&mockRepository{}, log)
+		exists, authorized, err := svc.CekAksesKunjungan(ctx, "2026/11/12/000001", "   ")
+		if err != nil || !exists || authorized {
+			t.Fatalf("expected exists=true authorized=false err=nil, got exists=%v authorized=%v err=%v", exists, authorized, err)
 		}
 	})
 

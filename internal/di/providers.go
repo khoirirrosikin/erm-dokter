@@ -22,7 +22,13 @@ func ProvideRouteConfig(db *sql.DB, cfg *config.Config, log *logger.Logger) *rou
 
 	masterSvc := master.NewService(master.NewRepository(db, cfg.KodeDepoFarmasi...), log)
 	obatSvc := obat.NewService(obat.NewRepository(db, cfg.KodeDepoFarmasi...), log)
-	rawatJalanSvc := rawatjalan.NewServiceWithMaxEditJam(rawatjalan.NewRepository(db), log, cfg.MaxEditRekamMedisJam, cfg.URLAntreanPoli)
+	rawatJalanSvc := rawatjalan.NewServiceWithConfig(
+		rawatjalan.NewRepository(db),
+		log,
+		cfg.MaxEditRekamMedisJam,
+		cfg.URLAntreanPoli,
+		cfg.KodePenjaminKunciBayar...,
+	)
 	rawatInapSvc := rawatinap.NewService(rawatinap.NewRepository(db), log)
 	tindakanSvc := tindakan.NewService(tindakan.NewRepository(db), log)
 	berkasSvc := berkasdigital.NewService(berkasdigital.NewRepository(db), cfg.URLBerkasDigital, log)

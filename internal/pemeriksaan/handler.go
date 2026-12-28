@@ -1,7 +1,6 @@
 package pemeriksaan
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -215,8 +214,7 @@ func (h *Handler) SimpanPemeriksaan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SimpanPemeriksaanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data pemeriksaan tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data pemeriksaan tidak valid") {
 		return
 	}
 
@@ -288,8 +286,7 @@ func (h *Handler) UpdatePemeriksaan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UpdatePemeriksaanRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apperror.HandleError(w, apperror.NewBusinessError("Format data pemeriksaan tidak valid"))
+	if !shared.DecodeJSON(w, r, &req, "Format data pemeriksaan tidak valid") {
 		return
 	}
 

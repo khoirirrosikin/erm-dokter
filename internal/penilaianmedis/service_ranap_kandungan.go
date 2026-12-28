@@ -34,7 +34,7 @@ func (s *service) RiwayatPenilaianMedisRanapKandunganByNoRM(ctx context.Context,
 }
 
 func (s *service) SimpanPenilaianMedisRanapKandungan(ctx context.Context, kodeDokterLogin, noRawat string, req SimpanPenilaianMedisRanapKandunganRequest) (*PenilaianMedisRanapKandungan, error) {
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, req.TanggalPenilaian, shared.StatusLanjutRawatInap, "disimpan"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, &req.TanggalPenilaian, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis, shared.StatusLanjutRawatInap, "disimpan"); err != nil {
 		return nil, err
 	}
 
@@ -75,7 +75,11 @@ func (s *service) UpdatePenilaianMedisRanapKandungan(ctx context.Context, kodeDo
 		return nil, err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, req.TanggalPenilaian, shared.StatusLanjutRawatInap, "diubah"); err != nil {
+	var ptrTgl *string
+	if req.TanggalPenilaian != "" {
+		ptrTgl = &req.TanggalPenilaian
+	}
+	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, ptrTgl, false, false, shared.StatusLanjutRawatInap, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -105,7 +109,7 @@ func (s *service) HapusPenilaianMedisRanapKandungan(ctx context.Context, kodeDok
 		return err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, "", shared.StatusLanjutRawatInap, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, nil, false, false, shared.StatusLanjutRawatInap, "dihapus"); err != nil {
 		return err
 	}
 

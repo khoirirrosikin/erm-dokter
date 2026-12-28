@@ -158,7 +158,7 @@ func (r *repository) CekRujukanInternalAda(ctx context.Context, noRawat, kdDokte
 const countRujukanInternalByPoliDokter = `
 	SELECT COUNT(*)
 	FROM rujukan_internal_poli
-	WHERE no_rawat = ? AND kd_poli = ? AND kd_dokter = ?
+	WHERE no_rawat = ? AND COALESCE(kd_poli, '') = ? AND kd_dokter = ?
 `
 
 func (r *repository) CekRujukanInternalPoliAda(ctx context.Context, noRawat, kdPoli, kdDokter string) (bool, error) {
@@ -211,7 +211,7 @@ func (r *repository) SimpanRujukanInternal(ctx context.Context, noRawat, kdPoli,
 
 const deleteRujukanInternal = `
 	DELETE FROM rujukan_internal_poli 
-	WHERE no_rawat = ? AND kd_poli = ? AND kd_dokter = ?
+	WHERE no_rawat = ? AND COALESCE(kd_poli, '') = ? AND kd_dokter = ?
 `
 
 func (r *repository) HapusRujukanInternal(ctx context.Context, noRawat, kdPoli, kdDokter string) error {

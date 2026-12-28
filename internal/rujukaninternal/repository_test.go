@@ -62,25 +62,37 @@ func (r *stubRujukanRows) Next(dest []driver.Value) error {
 }
 
 func TestRepository_QueriesAndDeleteWithKodePoli(t *testing.T) {
-	t.Run("HapusRujukanInternal includes kd_poli in WHERE clause", func(t *testing.T) {
-		var capturedSQL string
+	t.Run("HapusRujukanInternal and CekRujukanInternalPoliAda guard nullable kd_poli with COALESCE", func(t *testing.T) {
+		var capturedExecSQL, capturedQuerySQL string
 		var capturedArgs []driver.NamedValue
 
 		db := sql.OpenDB(&stubRujukanDriver{
 			execFn: func(query string, args []driver.NamedValue) (int64, error) {
-				capturedSQL = query
+				capturedExecSQL = query
 				capturedArgs = args
 				return 1, nil
+			},
+			queryFn: func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+				capturedQuerySQL = query
+				return []string{"count"}, [][]driver.Value{{int64(1)}}, nil
 			},
 		})
 		defer db.Close()
 		repo := NewRepository(db)
 
+		exists, err := repo.CekRujukanInternalPoliAda(context.Background(), "2026/11/12/000001", "", "DR002")
+		if err != nil || !exists {
+			t.Fatalf("expected exists=true for NULL/empty kd_poli lookup, got (%v, %v)", exists, err)
+		}
+		if !strings.Contains(capturedQuerySQL, "COALESCE(kd_poli, '') = ?") {
+			t.Fatalf("expected COALESCE(kd_poli, '') = ? in CekRujukanInternalPoliAda, got: %s", capturedQuerySQL)
+		}
+
 		if err := repo.HapusRujukanInternal(context.Background(), "2026/11/12/000001", "INT", "DR002"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !strings.Contains(capturedSQL, "kd_poli = ?") || len(capturedArgs) != 3 {
-			t.Fatalf("expected DELETE with no_rawat, kd_poli, kd_dokter (3 args), got len=%d sql=%s", len(capturedArgs), capturedSQL)
+		if !strings.Contains(capturedExecSQL, "COALESCE(kd_poli, '') = ?") || len(capturedArgs) != 3 {
+			t.Fatalf("expected DELETE with COALESCE(kd_poli, '') = ? and 3 args, got len=%d sql=%s", len(capturedArgs), capturedExecSQL)
 		}
 		if capturedArgs[0].Value != "2026/11/12/000001" || capturedArgs[1].Value != "INT" || capturedArgs[2].Value != "DR002" {
 			t.Fatalf("unexpected DELETE args order: %+v", capturedArgs)

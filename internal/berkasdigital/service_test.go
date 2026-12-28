@@ -315,3 +315,22 @@ func TestService_GetBerkasStream_NotFound(t *testing.T) {
 		t.Fatalf("Expected error for 404 response, got nil")
 	}
 }
+
+func TestParseTokenPayload_RequiresBerkasPrefix(t *testing.T) {
+	if got, ok := berkasdigital.ParseTokenPayload("berkas:http://berkasrawat.example.com/a.pdf"); !ok || got != "http://berkasrawat.example.com/a.pdf" {
+		t.Fatalf("expected valid prefixed token, got (%q, %v)", got, ok)
+	}
+
+	for _, rejected := range []string{
+		"http://berkasrawat.example.com/a.pdf",
+		"https://berkasrawat.example.com/a.pdf",
+		"berkas:",
+		"berkas:   ",
+		"2026/12/28/000001",
+		"",
+	} {
+		if got, ok := berkasdigital.ParseTokenPayload(rejected); ok || got != "" {
+			t.Errorf("expected %q to be rejected, got (%q, %v)", rejected, got, ok)
+		}
+	}
+}

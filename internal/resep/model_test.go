@@ -380,3 +380,60 @@ func TestSimpanResepRequest_Validate_DuplicateObat(t *testing.T) {
 		}
 	})
 }
+
+func TestSimpanResepRequest_UpdateAndClockSkew(t *testing.T) {
+	t.Run("SanitizeForUpdate dan ValidateForUpdate mengizinkan tanggal/jam kosong", func(t *testing.T) {
+		req := resep.SimpanResepRequest{
+			NoRawat: " 2026/08/28/000001 ",
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: " enc-obat-1 ", Jumlah: 5}, AturanPakai: " 3x1 "},
+			},
+		}
+		req.SanitizeForUpdate()
+		if req.TanggalPeresepan != "" || req.JamPeresepan != "" {
+			t.Fatalf("expected empty tanggal/jam on SanitizeForUpdate, got %q %q", req.TanggalPeresepan, req.JamPeresepan)
+		}
+		if errs := req.ValidateForUpdate(); errs != nil {
+			t.Fatalf("expected nil validation errors when tanggal/jam omitted on update, got %+v", errs)
+		}
+	})
+
+	t.Run("Sanitize menormalisasi HH:mm ke HH:mm:ss", func(t *testing.T) {
+		now := time.Now().Add(-10 * time.Minute)
+		req := resep.SimpanResepRequest{
+			NoRawat:          "2026/08/28/000001",
+			TanggalPeresepan: now.Format("2006-01-02"),
+			JamPeresepan:     "08:30",
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: "enc-obat-1", Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		}
+		req.SanitizeForUpdate()
+		if req.JamPeresepan != "08:30:00" {
+			t.Fatalf("expected normalized jam 08:30:00, got %q", req.JamPeresepan)
+		}
+	})
+
+	t.Run("Toleransi clock-skew 5 menit mengizinkan +3 menit dan menolak +10 menit", func(t *testing.T) {
+		skewedOK := time.Now().Add(3 * time.Minute)
+		reqOK := resep.SimpanResepRequest{
+			NoRawat:          "2026/08/28/000001",
+			TanggalPeresepan: skewedOK.Format("2006-01-02"),
+			JamPeresepan:     skewedOK.Format("15:04:05"),
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: "enc-obat-1", Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		}
+		if errs := reqOK.Validate(); errs != nil {
+			t.Fatalf("expected +3m within clock-skew tolerance to pass, got %+v", errs)
+		}
+
+		skewedTooFar := time.Now().Add(10 * time.Minute)
+		reqTooFar := reqOK
+		reqTooFar.TanggalPeresepan = skewedTooFar.Format("2006-01-02")
+		reqTooFar.JamPeresepan = skewedTooFar.Format("15:04:05")
+		if errs := reqTooFar.Validate(); errs == nil || errs["tanggal_peresepan"] == "" {
+			t.Fatalf("expected +10m beyond clock-skew tolerance to fail, got %+v", errs)
+		}
+	})
+}

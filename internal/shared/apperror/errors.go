@@ -116,6 +116,30 @@ func NewForbiddenError(msg string, logDetail ...string) *ForbiddenError {
 	return &ForbiddenError{Message: msg, LogDetail: detail}
 }
 
+type PayloadTooLargeError struct {
+	Message   string
+	LogDetail string
+}
+
+func (e *PayloadTooLargeError) Error() string {
+	return e.Message
+}
+
+func (e *PayloadTooLargeError) LogMessage() string {
+	if e.LogDetail != "" {
+		return e.LogDetail
+	}
+	return e.Message
+}
+
+func NewPayloadTooLargeError(msg string, logDetail ...string) *PayloadTooLargeError {
+	detail := ""
+	if len(logDetail) > 0 {
+		detail = logDetail[0]
+	}
+	return &PayloadTooLargeError{Message: msg, LogDetail: detail}
+}
+
 var log *logger.Logger
 
 func SetLogger(l *logger.Logger) {
@@ -128,6 +152,7 @@ func HandleError(w http.ResponseWriter, err error) {
 	var unauthorizedErr *UnauthorizedError
 	var notFoundErr *NotFoundError
 	var forbiddenErr *ForbiddenError
+	var payloadTooLargeErr *PayloadTooLargeError
 
 	var logMsg string
 	var statusCode int
@@ -156,6 +181,10 @@ func HandleError(w http.ResponseWriter, err error) {
 		logMsg = fmt.Sprintf("Data tidak ditemukan: %s", notFoundErr.LogMessage())
 		statusCode = http.StatusNotFound
 		respMsg = notFoundErr.Message
+	case errors.As(err, &payloadTooLargeErr):
+		logMsg = fmt.Sprintf("Ukuran payload melebihi batas: %s", payloadTooLargeErr.LogMessage())
+		statusCode = http.StatusRequestEntityTooLarge
+		respMsg = payloadTooLargeErr.Message
 	default:
 		logMsg = fmt.Sprintf("Internal server error: %v", err)
 		statusCode = http.StatusInternalServerError

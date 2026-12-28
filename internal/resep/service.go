@@ -90,7 +90,7 @@ func (s *service) DetailResep(ctx context.Context, noResep string) (*Resep, erro
 }
 
 func (s *service) SimpanResep(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req SimpanResepRequest) (*Resep, error) {
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, req.TanggalPeresepan, req.JamPeresepan, statusLanjut, "disimpan"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, &req.TanggalPeresepan, &req.JamPeresepan, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis, statusLanjut, "disimpan"); err != nil {
 		return nil, err
 	}
 
@@ -134,7 +134,7 @@ func (s *service) HapusResep(ctx context.Context, kodeDokter, noRawat, noResep s
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, "", "", orderStatus, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, nil, nil, false, false, orderStatus, "dihapus"); err != nil {
 		return err
 	}
 
@@ -169,7 +169,28 @@ func (s *service) UpdateResep(ctx context.Context, kodeDokter, noRawat, noResep 
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, req.TanggalPeresepan, req.JamPeresepan, orderStatus, "diubah"); err != nil {
+	var ptrTgl, ptrJam *string
+	if req.TanggalPeresepan != "" || req.JamPeresepan != "" {
+		effTgl := req.TanggalPeresepan
+		if effTgl == "" {
+			effTgl = resep.TanggalPeresepan
+		}
+		effJam := req.JamPeresepan
+		if effJam == "" {
+			effJam = resep.JamPeresepan
+		}
+		if effWaktu, errWaktu := shared.ParseWaktu(effTgl, effJam); errWaktu == nil {
+			if effWaktu.After(time.Now().Add(5 * time.Minute)) {
+				return nil, apperror.ValidationError{
+					"tanggal_peresepan": "Waktu peresepan tidak boleh melebihi waktu saat ini",
+				}
+			}
+		}
+		ptrTgl = &effTgl
+		ptrJam = &effJam
+	}
+
+	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, ptrTgl, ptrJam, false, false, orderStatus, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -196,7 +217,7 @@ func (s *service) UpdateResep(ctx context.Context, kodeDokter, noRawat, noResep 
 		)
 	}
 
-	s.log.Info("Berhasil memperbarui resep obat no_resep '%s' untuk no_rawat '%s' (%s %s, %s) oleh dokter '%s'", updatedResep.NoResep, noRawat, req.TanggalPeresepan, req.JamPeresepan, orderStatus, kodeDokter)
+	s.log.Info("Berhasil memperbarui resep obat no_resep '%s' untuk no_rawat '%s' (%s %s, %s) oleh dokter '%s'", updatedResep.NoResep, noRawat, updatedResep.TanggalPeresepan, updatedResep.JamPeresepan, orderStatus, kodeDokter)
 	return updatedResep, nil
 }
 
@@ -359,7 +380,7 @@ func (s *service) validasiMetodeRacik(ctx context.Context, req SimpanResepReques
 	return nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tanggalPeresepan, jamPeresepan string, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat string, ptrTanggalPeresepan, ptrJamPeresepan *string, tanggalDefaultOtomatis, jamDefaultOtomatis bool, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
@@ -386,18 +407,19 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		return err
 	}
 
-	var waktuPeresepan time.Time
-	hasWaktuInput := tanggalPeresepan != "" && jamPeresepan != ""
-	if hasWaktuInput {
+	var (
+		tanggalPeresepan string
+		jamPeresepan     string
+		waktuPeresepan   time.Time
+		hasWaktuInput    bool
+	)
+	if ptrTanggalPeresepan != nil && ptrJamPeresepan != nil && *ptrTanggalPeresepan != "" && *ptrJamPeresepan != "" {
+		tanggalPeresepan = *ptrTanggalPeresepan
+		jamPeresepan = *ptrJamPeresepan
+		hasWaktuInput = true
 		waktuPeresepan, err = shared.ParseWaktu(tanggalPeresepan, jamPeresepan)
 		if err != nil {
 			return apperror.NewBusinessError(err.Error())
-		}
-
-		if waktuPeresepan.Before(waktuRegistrasi) {
-			return apperror.ValidationError{
-				"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
-			}
 		}
 	}
 
@@ -411,6 +433,11 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 			return apperror.NewBusinessError("Pasien belum terdaftar di kamar inap, gunakan status 'ralan'")
 		}
 		if isAktifRanap {
+			if hasWaktuInput && waktuPeresepan.Before(waktuRegistrasi) {
+				return apperror.ValidationError{
+					"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
+				}
+			}
 			return nil
 		}
 
@@ -441,6 +468,27 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 			)
 		}
 
+		if hasWaktuInput && (tanggalDefaultOtomatis || jamDefaultOtomatis) && waktuPeresepan.After(waktuKeluar) {
+			if tanggalDefaultOtomatis {
+				tanggalPeresepan = tglKeluar
+				*ptrTanggalPeresepan = tglKeluar
+			}
+			if jamDefaultOtomatis {
+				jamPeresepan = jamKeluarNorm
+				*ptrJamPeresepan = jamKeluarNorm
+			}
+			waktuPeresepan, err = shared.ParseWaktu(tanggalPeresepan, jamPeresepan)
+			if err != nil {
+				return apperror.NewBusinessError(err.Error())
+			}
+		}
+
+		if hasWaktuInput && waktuPeresepan.Before(waktuRegistrasi) {
+			return apperror.ValidationError{
+				"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
+			}
+		}
+
 		if hasWaktuInput && waktuPeresepan.After(waktuKeluar) {
 			return apperror.ValidationError{
 				"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh melebihi waktu pulang kamar inap (%s %s)", tanggalPeresepan, jamPeresepan, tglKeluar, jamKeluarNorm),
@@ -448,6 +496,12 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		}
 
 		return nil
+	}
+
+	if hasWaktuInput && waktuPeresepan.Before(waktuRegistrasi) {
+		return apperror.ValidationError{
+			"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
+		}
 	}
 
 	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)

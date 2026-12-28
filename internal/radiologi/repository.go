@@ -91,7 +91,7 @@ func (r *repository) queryRiwayatRadiologi(ctx context.Context, whereClause stri
 			pr.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpr.nm_perawatan, pr.kd_jenis_prw) AS nama_tindakan,
 			COALESCE(pr.status, '') AS status,
-			DATE_FORMAT(pr.tgl_periksa, '%%Y-%%m-%%d') AS tanggal_periksa,
+			COALESCE(DATE_FORMAT(pr.tgl_periksa, '%%Y-%%m-%%d'), '') AS tanggal_periksa,
 			pr.jam AS jam_periksa,
 			pr.dokter_perujuk AS kd_dokter_perujuk,
 			COALESCE(d_perujuk.nm_dokter, '-') AS nm_dokter_perujuk,
@@ -162,7 +162,7 @@ func (r *repository) DetailHasilRadiologi(ctx context.Context, idHasil IdHasilRa
 			pr.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpr.nm_perawatan, pr.kd_jenis_prw) AS nama_tindakan,
 			COALESCE(pr.status, '') AS status,
-			DATE_FORMAT(pr.tgl_periksa, '%Y-%m-%d') AS tanggal_periksa,
+			COALESCE(DATE_FORMAT(pr.tgl_periksa, '%Y-%m-%d'), '') AS tanggal_periksa,
 			pr.jam AS jam_periksa,
 			pr.dokter_perujuk AS kd_dokter_perujuk,
 			COALESCE(d_perujuk.nm_dokter, '-') AS nm_dokter_perujuk,
@@ -241,7 +241,7 @@ func (r *repository) attachGambarPACS(ctx context.Context, list []HasilRadiologi
 	queryGambar := fmt.Sprintf(`
 		SELECT 
 			no_rawat,
-			DATE_FORMAT(tgl_periksa, '%%Y-%%m-%%d') AS tanggal_periksa,
+			COALESCE(DATE_FORMAT(tgl_periksa, '%%Y-%%m-%%d'), '') AS tanggal_periksa,
 			jam AS jam_periksa,
 			lokasi_gambar
 		FROM gambar_radiologi_pacs
@@ -368,11 +368,11 @@ func (r *repository) DaftarPermintaanRadiologiKunjungan(ctx context.Context, noR
 		SELECT 
 			pr.noorder AS no_permintaan,
 			pr.no_rawat,
-			DATE_FORMAT(pr.tgl_permintaan, '%%Y-%%m-%%d') AS tanggal_permintaan,
+			COALESCE(DATE_FORMAT(pr.tgl_permintaan, '%%Y-%%m-%%d'), '') AS tanggal_permintaan,
 			pr.jam_permintaan,
-			DATE_FORMAT(pr.tgl_sampel, '%%Y-%%m-%%d') AS tanggal_sampel,
+			COALESCE(DATE_FORMAT(pr.tgl_sampel, '%%Y-%%m-%%d'), '') AS tanggal_sampel,
 			pr.jam_sampel,
-			DATE_FORMAT(pr.tgl_hasil, '%%Y-%%m-%%d') AS tanggal_hasil,
+			COALESCE(DATE_FORMAT(pr.tgl_hasil, '%%Y-%%m-%%d'), '') AS tanggal_hasil,
 			pr.jam_hasil,
 			pr.dokter_perujuk AS kd_dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nm_dokter_perujuk,

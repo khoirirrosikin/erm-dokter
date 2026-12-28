@@ -196,3 +196,28 @@ func TestRouteConfig_Development_DocsEnabled(t *testing.T) {
 		t.Errorf("Expected /docs in development to return 200 OK, got %d", recDocs.Code)
 	}
 }
+
+func TestRouteConfig_EffectiveClientIPProxies_SeparatedFromAllowedIPs(t *testing.T) {
+	t.Run("Production with empty TrustedProxies defaults to loopback and ignores AllowedIPs", func(t *testing.T) {
+		cfg := &routes.RouteConfig{
+			AppEnv:     "production",
+			AllowedIPs: []string{"192.168.40.0/24", "198.51.100.10"},
+		}
+		got := cfg.EffectiveClientIPProxies()
+		if len(got) != 2 || got[0] != "127.0.0.0/8" || got[1] != "::1/128" {
+			t.Fatalf("expected loopback fallback [127.0.0.0/8 ::1/128], got %v", got)
+		}
+	})
+
+	t.Run("Explicit TrustedProxies used exclusively without AllowedIPs", func(t *testing.T) {
+		cfg := &routes.RouteConfig{
+			AppEnv:         "production",
+			AllowedIPs:     []string{"192.168.40.0/24"},
+			TrustedProxies: []string{" 10.10.0.5 ", ""},
+		}
+		got := cfg.EffectiveClientIPProxies()
+		if len(got) != 1 || got[0] != "10.10.0.5" {
+			t.Fatalf("expected [10.10.0.5], got %v", got)
+		}
+	})
+}

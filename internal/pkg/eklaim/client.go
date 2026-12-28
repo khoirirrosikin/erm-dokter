@@ -14,6 +14,20 @@ import (
 	"time"
 )
 
+const maxResponseBodyBytes = 2 << 20
+
+type UpstreamError struct {
+	Method  string
+	Message string
+}
+
+func (e *UpstreamError) Error() string {
+	if e.Method != "" {
+		return fmt.Sprintf("E-Klaim menolak %s: %s", e.Method, e.Message)
+	}
+	return fmt.Sprintf("E-Klaim menolak permintaan: %s", e.Message)
+}
+
 type Client interface {
 	SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (*HasilSimulasi, error)
 }
@@ -225,7 +239,10 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 	}
 
 	if setClaimResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(setClaimResp.Metadata.Message), "ok") {
-		return nil, fmt.Errorf("E-Klaim menolak set_claim_data: %s", setClaimResp.Metadata.Message)
+		return nil, &UpstreamError{
+			Method:  "set_claim_data",
+			Message: strings.TrimSpace(setClaimResp.Metadata.Message),
+		}
 	}
 
 	diagnosaStr := strings.Join(param.Diagnosa, "#")
@@ -245,7 +262,10 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 	}
 
 	if diagnosaResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(diagnosaResp.Metadata.Message), "ok") {
-		return nil, fmt.Errorf("E-Klaim menolak inacbg_diagnosa_set: %s", diagnosaResp.Metadata.Message)
+		return nil, &UpstreamError{
+			Method:  "idrg_diagnosa_set",
+			Message: strings.TrimSpace(diagnosaResp.Metadata.Message),
+		}
 	}
 
 	if len(param.Prosedur) > 0 {
@@ -266,7 +286,10 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 		}
 
 		if procedureResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(procedureResp.Metadata.Message), "ok") {
-			return nil, fmt.Errorf("E-Klaim menolak inacbg_procedure_set: %s", procedureResp.Metadata.Message)
+			return nil, &UpstreamError{
+				Method:  "idrg_procedure_set",
+				Message: strings.TrimSpace(procedureResp.Metadata.Message),
+			}
 		}
 	}
 
@@ -287,7 +310,10 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 	}
 
 	if grouperResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(grouperResp.Metadata.Message), "ok") {
-		return nil, fmt.Errorf("E-Klaim grouper error: %s", grouperResp.Metadata.Message)
+		return nil, &UpstreamError{
+			Method:  "grouper",
+			Message: strings.TrimSpace(grouperResp.Metadata.Message),
+		}
 	}
 
 	return c.parseGrouperResult(grouperResp, jenisRawat)
@@ -374,9 +400,12 @@ func (c *client) sendRequest(ctx context.Context, payload any) (*wsResponse, err
 	}
 	defer httpResp.Body.Close()
 
-	respBody, err := io.ReadAll(httpResp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(httpResp.Body, maxResponseBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("gagal membaca respons server E-Klaim: %w", err)
+	}
+	if int64(len(respBody)) > maxResponseBodyBytes {
+		return nil, fmt.Errorf("ukuran respons server E-Klaim melebihi batas %d bytes", maxResponseBodyBytes)
 	}
 
 	if len(respBody) == 0 {
@@ -389,7 +418,11 @@ func (c *client) sendRequest(ctx context.Context, payload any) (*wsResponse, err
 		if jsonErr := json.Unmarshal(respBody, &rawErr); jsonErr == nil && rawErr.Metadata.Message != "" {
 			return &rawErr, nil
 		}
-		return nil, fmt.Errorf("gagal mendekripsi respons E-Klaim: %w (body: %s)", err, strings.TrimSpace(string(respBody)))
+		preview := strings.TrimSpace(string(respBody))
+		if len(preview) > 200 {
+			preview = preview[:200] + "..."
+		}
+		return nil, fmt.Errorf("gagal mendekripsi respons E-Klaim: %w (body: %s)", err, preview)
 	}
 
 	var parsed wsResponse
@@ -425,7 +458,10 @@ func (c *client) parseGrouperResult(resp *wsResponse, jenisRawat string) (*Hasil
 	}
 
 	if cbgCode == "" {
-		return nil, errors.New("hasil grouper E-Klaim tidak menghasilkan kode CBG/DRG")
+		return nil, &UpstreamError{
+			Method:  "grouper",
+			Message: "Hasil grouper E-Klaim tidak menghasilkan kode CBG/DRG",
+		}
 	}
 
 	if baseTarif == 0 {

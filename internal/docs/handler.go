@@ -114,24 +114,40 @@ const scalarHTML = `<!doctype html>
 type Handler struct {
 	specFilePath string
 	docsDirPath  string
+	shutdownCh   chan struct{}
+	shutdownOnce sync.Once
 }
 
 func NewHandler() *Handler {
 	return &Handler{
 		docsDirPath: "internal/docs",
+		shutdownCh:  make(chan struct{}),
 	}
 }
 
 func NewHandlerWithFilePath(filePath string) *Handler {
 	return &Handler{
 		specFilePath: filePath,
+		shutdownCh:   make(chan struct{}),
 	}
 }
 
 func NewHandlerWithDir(dirPath string) *Handler {
 	return &Handler{
 		docsDirPath: dirPath,
+		shutdownCh:  make(chan struct{}),
 	}
+}
+
+func (h *Handler) Close() {
+	if h == nil {
+		return
+	}
+	h.shutdownOnce.Do(func() {
+		if h.shutdownCh != nil {
+			close(h.shutdownCh)
+		}
+	})
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
@@ -228,6 +244,12 @@ func (h *Handler) getLatestModTime() time.Time {
 }
 
 func (h *Handler) ServeLiveReload(w http.ResponseWriter, r *http.Request) {
+	select {
+	case <-h.shutdownCh:
+		return
+	default:
+	}
+
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 
@@ -255,6 +277,8 @@ func (h *Handler) ServeLiveReload(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-h.shutdownCh:
 			return
 		case <-ticker.C:
 			currentMod := h.getLatestModTime()

@@ -144,24 +144,65 @@ func (d *DataPemeriksaan) Validate(errs apperror.ValidationError) {
 }
 
 func (d *DataPemeriksaan) ValidateForStatus(statusLanjut shared.StatusLanjut, errs apperror.ValidationError) {
-	tgl, errTgl := time.Parse("2006-01-02", d.TanggalPemeriksaan)
-	if errTgl != nil {
-		errs["tanggal_pemeriksaan"] = "Format tanggal pemeriksaan harus YYYY-MM-DD (2026-01-01)"
-	}
+	d.validateForStatus(statusLanjut, true, errs)
+}
 
-	jam, errJam := time.Parse("15:04:05", d.JamPemeriksaan)
-	if errJam != nil {
-		errs["jam_pemeriksaan"] = "Format jam pemeriksaan harus HH:mm:ss (12:10:00)"
-	}
+func (d *DataPemeriksaan) validateForStatus(statusLanjut shared.StatusLanjut, wajibWaktu bool, errs apperror.ValidationError) {
+	batasMasaDepan := time.Now().Add(5 * time.Minute)
+	if wajibWaktu {
+		tgl, errTgl := time.Parse("2006-01-02", d.TanggalPemeriksaan)
+		if errTgl != nil {
+			errs["tanggal_pemeriksaan"] = "Format tanggal pemeriksaan harus YYYY-MM-DD (2026-01-01)"
+		}
 
-	if errTgl == nil && errJam == nil {
-		waktuPemeriksaan := time.Date(
-			tgl.Year(), tgl.Month(), tgl.Day(),
-			jam.Hour(), jam.Minute(), jam.Second(), 0,
-			time.Local,
+		jam, errJam := time.Parse("15:04:05", d.JamPemeriksaan)
+		if errJam != nil {
+			errs["jam_pemeriksaan"] = "Format jam pemeriksaan harus HH:mm:ss (12:10:00)"
+		}
+
+		if errTgl == nil && errJam == nil {
+			waktuPemeriksaan := time.Date(
+				tgl.Year(), tgl.Month(), tgl.Day(),
+				jam.Hour(), jam.Minute(), jam.Second(), 0,
+				time.Local,
+			)
+			if waktuPemeriksaan.After(batasMasaDepan) {
+				errs["tanggal_pemeriksaan"] = "Waktu pemeriksaan tidak boleh melebihi waktu saat ini"
+			}
+		}
+	} else {
+		var (
+			tgl    time.Time
+			jam    time.Time
+			errTgl error
+			errJam error
 		)
-		if waktuPemeriksaan.After(time.Now()) {
-			errs["tanggal_pemeriksaan"] = "Waktu pemeriksaan tidak boleh melebihi waktu saat ini"
+		if d.TanggalPemeriksaan != "" {
+			tgl, errTgl = time.Parse("2006-01-02", d.TanggalPemeriksaan)
+			if errTgl != nil {
+				errs["tanggal_pemeriksaan"] = "Format tanggal pemeriksaan harus YYYY-MM-DD (2026-01-01)"
+			}
+		}
+		if d.JamPemeriksaan != "" {
+			jam, errJam = time.Parse("15:04:05", d.JamPemeriksaan)
+			if errJam != nil {
+				errs["jam_pemeriksaan"] = "Format jam pemeriksaan harus HH:mm:ss (12:10:00)"
+			}
+		}
+		if d.TanggalPemeriksaan != "" && d.JamPemeriksaan != "" && errTgl == nil && errJam == nil {
+			waktuPemeriksaan := time.Date(
+				tgl.Year(), tgl.Month(), tgl.Day(),
+				jam.Hour(), jam.Minute(), jam.Second(), 0,
+				time.Local,
+			)
+			if waktuPemeriksaan.After(batasMasaDepan) {
+				errs["tanggal_pemeriksaan"] = "Waktu pemeriksaan tidak boleh melebihi waktu saat ini"
+			}
+		} else if d.TanggalPemeriksaan != "" && errTgl == nil {
+			awalHari := time.Date(tgl.Year(), tgl.Month(), tgl.Day(), 0, 0, 0, 0, time.Local)
+			if awalHari.After(batasMasaDepan) {
+				errs["tanggal_pemeriksaan"] = "Waktu pemeriksaan tidak boleh melebihi waktu saat ini"
+			}
 		}
 	}
 
@@ -256,15 +297,21 @@ func (d *DataPemeriksaan) ValidateForStatus(statusLanjut shared.StatusLanjut, er
 type SimpanPemeriksaanRequest struct {
 	NoRawat string `json:"no_rawat"`
 	DataPemeriksaan
+
+	tanggalDefaultOtomatis bool
+	jamDefaultOtomatis     bool
 }
 
 func (r *SimpanPemeriksaanRequest) Sanitize() {
 	r.NoRawat = strings.TrimSpace(r.NoRawat)
+	now := time.Now()
 	if strings.TrimSpace(r.TanggalPemeriksaan) == "" {
-		r.TanggalPemeriksaan = time.Now().Format("2006-01-02")
+		r.TanggalPemeriksaan = now.Format("2006-01-02")
+		r.tanggalDefaultOtomatis = true
 	}
 	if strings.TrimSpace(r.JamPemeriksaan) == "" {
-		r.JamPemeriksaan = time.Now().Format("15:04:05")
+		r.JamPemeriksaan = now.Format("15:04:05")
+		r.jamDefaultOtomatis = true
 	}
 	r.DataPemeriksaan.Sanitize()
 }
@@ -280,7 +327,7 @@ func (r *SimpanPemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusL
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
 	}
 
-	r.DataPemeriksaan.ValidateForStatus(statusLanjut, errs)
+	r.DataPemeriksaan.validateForStatus(statusLanjut, true, errs)
 
 	if len(errs) > 0 {
 		return errs
@@ -303,7 +350,7 @@ func (r *UpdatePemeriksaanRequest) Validate() apperror.ValidationError {
 func (r *UpdatePemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) apperror.ValidationError {
 	errs := make(apperror.ValidationError)
 
-	r.DataPemeriksaan.ValidateForStatus(statusLanjut, errs)
+	r.DataPemeriksaan.validateForStatus(statusLanjut, false, errs)
 
 	if len(errs) > 0 {
 		return errs
