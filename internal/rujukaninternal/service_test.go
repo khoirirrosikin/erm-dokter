@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,8 +96,16 @@ type mockRawatJalanService struct {
 	statusBayar       string
 	dpjpUtama         string
 	statusPemeriksaan string
-	statusLanjut      string
-	cekAksesFn        func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+	statusLanjut       string
+	cekAksesFn         func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+	getWaktuAcuanFn    func(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error)
+}
+
+func (m *mockRawatJalanService) GetWaktuAcuanRalan(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error) {
+	if m.getWaktuAcuanFn != nil {
+		return m.getWaktuAcuanFn(ctx, noRawat, waktuRegistrasi)
+	}
+	return waktuRegistrasi, "registrasi", nil
 }
 
 func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat string) (string, string, bool, error) {
@@ -493,6 +502,120 @@ func TestHapusRujukanInternal_AuthorizationAndClinicalLock(t *testing.T) {
 		svcBatal := NewService(&mockRepository{}, &mockRawatJalanService{tglReg: today, jamReg: "08:00:00", exists: true, statusPemeriksaan: "Batal"}, 48, log)
 		if err := svcBatal.HapusRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR002"); !errors.As(err, &bErr) {
 			t.Fatalf("expected Batal BusinessError, got %v", err)
+		}
+	})
+}
+
+func TestRujukanInternal_Batas24JamWaktuAcuanRalan(t *testing.T) {
+	log := logger.New()
+	noRawat := "2026/04/22/000099"
+	reg30h := time.Now().Add(-30 * time.Hour)
+
+	t.Run("<=24j dari registrasi langsung lolos tanpa memanggil GetWaktuAcuanRalan", func(t *testing.T) {
+		reg2h := time.Now().Add(-2 * time.Hour)
+		acuanCalled := false
+		rjSvc := &mockRawatJalanService{
+			tglReg:    reg2h.Format("2006-01-02"),
+			jamReg:    reg2h.Format("15:04:05"),
+			exists:    true,
+			dpjpUtama: "DR001",
+			getWaktuAcuanFn: func(ctx context.Context, nr string, wr time.Time) (time.Time, string, error) {
+				acuanCalled = true
+				return wr, "registrasi", nil
+			},
+		}
+		svc := NewService(&mockRepository{}, rjSvc, 24, log)
+		if _, err := svc.SimpanRujukanInternal(context.Background(), "DR001", noRawat, "INT", "DR002"); err != nil {
+			t.Fatalf("expected success within 24h of registrasi, got %v", err)
+		}
+		if acuanCalled {
+			t.Fatal("expected GetWaktuAcuanRalan NOT to be called when within 24h of registrasi")
+		}
+	})
+
+	t.Run(">24j dari registrasi tetapi <=24j dari pemberian_obat diizinkan", func(t *testing.T) {
+		acuan10h := time.Now().Add(-10 * time.Hour)
+		acuanCalled := false
+		rjSvc := &mockRawatJalanService{
+			tglReg:    reg30h.Format("2006-01-02"),
+			jamReg:    reg30h.Format("15:04:05"),
+			exists:    true,
+			dpjpUtama: "DR001",
+			getWaktuAcuanFn: func(ctx context.Context, nr string, wr time.Time) (time.Time, string, error) {
+				acuanCalled = true
+				if nr != noRawat {
+					t.Errorf("expected noRawat %q, got %q", noRawat, nr)
+				}
+				return acuan10h, "pemberian_obat", nil
+			},
+		}
+		svc := NewService(&mockRepository{}, rjSvc, 24, log)
+		if _, err := svc.SimpanRujukanInternal(context.Background(), "DR001", noRawat, "INT", "DR002"); err != nil {
+			t.Fatalf("expected allowed when <=24h from pemberian_obat, got %v", err)
+		}
+		if !acuanCalled {
+			t.Fatal("expected GetWaktuAcuanRalan to be called")
+		}
+	})
+
+	t.Run(">24j dari registrasi tetapi <=24j dari pemeriksaan_ralan diizinkan", func(t *testing.T) {
+		acuan12h := time.Now().Add(-12 * time.Hour)
+		rjSvc := &mockRawatJalanService{
+			tglReg:    reg30h.Format("2006-01-02"),
+			jamReg:    reg30h.Format("15:04:05"),
+			exists:    true,
+			dpjpUtama: "DR001",
+			getWaktuAcuanFn: func(ctx context.Context, nr string, wr time.Time) (time.Time, string, error) {
+				return acuan12h, "pemeriksaan_ralan", nil
+			},
+		}
+		svc := NewService(&mockRepository{}, rjSvc, 24, log)
+		if err := svc.HapusRujukanInternal(context.Background(), "DR001", noRawat, "INT", "DR002"); err != nil {
+			t.Fatalf("expected allowed on delete when <=24h from pemeriksaan_ralan, got %v", err)
+		}
+	})
+
+	t.Run(">24j dari pemberian_obat atau pemeriksaan_ralan ditolak 403 dengan detail log sumber dan waktu acuan", func(t *testing.T) {
+		acuan26h := time.Now().Add(-26 * time.Hour)
+		rjSvc := &mockRawatJalanService{
+			tglReg:    reg30h.Format("2006-01-02"),
+			jamReg:    reg30h.Format("15:04:05"),
+			exists:    true,
+			dpjpUtama: "DR001",
+			getWaktuAcuanFn: func(ctx context.Context, nr string, wr time.Time) (time.Time, string, error) {
+				return acuan26h, "pemberian_obat", nil
+			},
+		}
+		svc := NewService(&mockRepository{}, rjSvc, 24, log)
+		_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", noRawat, "INT", "DR002")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError, got %T (%v)", err, err)
+		}
+		wantMsg := "Rujukan internal tidak dapat disimpan, melebihi batas 24 jam"
+		if forbidden.Message != wantMsg {
+			t.Errorf("expected user message %q, got %q", wantMsg, forbidden.Message)
+		}
+		if !strings.Contains(forbidden.LogDetail, "pemberian_obat") || !strings.Contains(forbidden.LogDetail, acuan26h.Format("2006-01-02 15:04:05")) {
+			t.Errorf("expected LogDetail to contain sumberAcuan and waktuAcuan, got %q", forbidden.LogDetail)
+		}
+	})
+
+	t.Run("Error dari GetWaktuAcuanRalan dipropagasi", func(t *testing.T) {
+		dbErr := errors.New("db timeout waktu acuan")
+		rjSvc := &mockRawatJalanService{
+			tglReg:    reg30h.Format("2006-01-02"),
+			jamReg:    reg30h.Format("15:04:05"),
+			exists:    true,
+			dpjpUtama: "DR001",
+			getWaktuAcuanFn: func(ctx context.Context, nr string, wr time.Time) (time.Time, string, error) {
+				return time.Time{}, "", dbErr
+			},
+		}
+		svc := NewService(&mockRepository{}, rjSvc, 24, log)
+		_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", noRawat, "INT", "DR002")
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected propagated error %v, got %v", dbErr, err)
 		}
 	})
 }

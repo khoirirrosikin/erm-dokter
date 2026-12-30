@@ -252,12 +252,23 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, aksi
 		return nil, err
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
-	if time.Now().After(batasWaktu) {
-		return nil, apperror.NewForbiddenError(
-			fmt.Sprintf("Rujukan internal tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditJam),
-			fmt.Sprintf("Rujukan internal no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
-		)
+	durasiBatas := time.Duration(s.maxEditJam) * time.Hour
+	if time.Now().After(waktuRegistrasi.Add(durasiBatas)) {
+		waktuAcuan, sumberAcuan, err := s.rawatJalanService.GetWaktuAcuanRalan(ctx, noRawat, waktuRegistrasi)
+		if err != nil {
+			s.log.Error("Gagal mengambil waktu acuan ralan untuk no_rawat '%s': %v", noRawat, err)
+			return nil, err
+		}
+		if strings.TrimSpace(sumberAcuan) == "" {
+			sumberAcuan = "registrasi"
+		}
+		batasWaktu := waktuAcuan.Add(durasiBatas)
+		if time.Now().After(batasWaktu) {
+			return nil, apperror.NewForbiddenError(
+				fmt.Sprintf("Rujukan internal tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditJam),
+				fmt.Sprintf("Rujukan internal no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari %s (%s)", noRawat, aksi, s.maxEditJam, sumberAcuan, waktuAcuan.Format("2006-01-02 15:04:05")),
+			)
+		}
 	}
 
 	return infoRegistrasi, nil

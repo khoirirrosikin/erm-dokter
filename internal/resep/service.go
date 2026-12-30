@@ -594,12 +594,23 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter st
 		})
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
-	if time.Now().After(batasWaktu) {
-		return apperror.NewForbiddenError(
-			fmt.Sprintf("Resep obat tidak dapat %s, melewati batas %d jam", aksi, s.maxEditRalanJam),
-			fmt.Sprintf("Resep obat no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
-		)
+	durasiBatas := time.Duration(s.maxEditRalanJam) * time.Hour
+	if time.Now().After(waktuRegistrasi.Add(durasiBatas)) {
+		waktuAcuan, sumberAcuan, err := s.rawatJalanService.GetWaktuAcuanRalan(ctx, noRawat, waktuRegistrasi)
+		if err != nil {
+			s.log.Error("Gagal mengambil waktu acuan ralan untuk no_rawat '%s': %v", noRawat, err)
+			return err
+		}
+		if strings.TrimSpace(sumberAcuan) == "" {
+			sumberAcuan = "registrasi"
+		}
+		batasWaktu := waktuAcuan.Add(durasiBatas)
+		if time.Now().After(batasWaktu) {
+			return apperror.NewForbiddenError(
+				fmt.Sprintf("Resep obat tidak dapat %s, melewati batas %d jam", aksi, s.maxEditRalanJam),
+				fmt.Sprintf("Resep obat no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari %s (%s)", noRawat, aksi, s.maxEditRalanJam, sumberAcuan, waktuAcuan.Format("2006-01-02 15:04:05")),
+			)
+		}
 	}
 
 	return nil

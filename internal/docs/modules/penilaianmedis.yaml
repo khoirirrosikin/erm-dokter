@@ -163,7 +163,7 @@ paths:
                 Menyimpan data asesmen awal medis Rawat Jalan (Dokter Umum) baru untuk kunjungan pasien.
                 - `no_rawat` pada request body harus cocok dengan token `id_kunjungan` di path URL.
                 - Waktu penilaian medis tidak boleh sebelum registrasi pasien dan tidak boleh melebihi waktu saat ini.
-                - Batas waktu pengisian maksimal 48 jam sejak waktu registrasi kunjungan rawat jalan.
+                - Batas waktu pengisian maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak.
                 - Pasien BPJS tetap dapat diinputkan asesmen awalnya walaupun billing klaim sudah berstatus lunas bayar.
                 - Pencegahan duplikasi: hanya diizinkan 1 asesmen awal medis rawat jalan per nomor rawat.
@@ -235,7 +235,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melewati batas waktu 48 jam dari waktu registrasi pasien
+                    description: Melewati batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi)
                     content:
                         application/json:
                             schema:
@@ -249,7 +249,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Penilaian medis tidak dapat disimpan, melewati batas 48 jam
+                                        example: Penilaian medis tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data registrasi kunjungan pasien tidak ditemukan
                     content:
@@ -288,7 +288,7 @@ paths:
             description: |
                 Memperbarui data asesmen awal medis Rawat Jalan (Dokter Umum).
                 - Hanya dokter pembuat yang berhak memperbarui data asesmen.
-                - Batas waktu perubahan maksimal 48 jam sejak waktu registrasi kunjungan rawat jalan.
+                - Batas waktu perubahan maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak dari perubahan.
                 - Waktu penilaian medis tidak boleh sebelum registrasi pasien dan tidak boleh melebihi waktu saat ini.
             security:
@@ -359,7 +359,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan
                     content:
                         application/json:
                             schema:
@@ -412,7 +412,7 @@ paths:
             description: |
                 Menghapus data asesmen awal medis Rawat Jalan (Dokter Umum) dari database.
                 - Hanya dokter pembuat yang berhak menghapus data asesmen.
-                - Batas waktu penghapusan maksimal 48 jam sejak waktu registrasi kunjungan rawat jalan.
+                - Batas waktu penghapusan maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak dari penghapusan.
             security:
                 - BearerAuth: []
@@ -473,7 +473,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan
                     content:
                         application/json:
                             schema:
@@ -709,7 +709,7 @@ paths:
                 Menyimpan data asesmen awal medis Gawat Darurat (IGD) baru untuk kunjungan pasien.
                 - `no_rawat` pada request body harus cocok dengan token `id_kunjungan` di path URL.
                 - Waktu penilaian medis tidak boleh sebelum registrasi pasien dan tidak boleh melebihi waktu saat ini.
-                - Batas waktu pengisian maksimal 48 jam sejak waktu registrasi IGD.
+                - Batas waktu pengisian maksimal 24 jam sejak selesai layanan rawat jalan/IGD (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak.
                 - Pasien BPJS tetap dapat diinputkan asesmen awalnya walaupun billing klaim sudah berstatus lunas bayar.
                 - Pencegahan duplikasi: hanya diizinkan 1 asesmen awal medis gawat darurat (igd) per nomor rawat.
@@ -781,7 +781,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melewati batas waktu 48 jam dari waktu registrasi pasien
+                    description: Melewati batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi)
                     content:
                         application/json:
                             schema:
@@ -795,7 +795,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Penilaian medis tidak dapat disimpan, melewati batas 48 jam
+                                        example: Penilaian medis tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data registrasi kunjungan pasien tidak ditemukan
                     content:
@@ -834,7 +834,7 @@ paths:
             description: |
                 Memperbarui data asesmen awal medis Gawat Darurat (IGD).
                 - Hanya dokter pembuat yang berhak memperbarui data asesmen.
-                - Batas waktu perubahan maksimal 48 jam sejak waktu registrasi IGD.
+                - Batas waktu perubahan maksimal 24 jam sejak selesai layanan rawat jalan/IGD (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak dari perubahan.
                 - Waktu penilaian medis tidak boleh sebelum registrasi pasien dan tidak boleh melebihi waktu saat ini.
             security:
@@ -905,7 +905,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan/IGD
                     content:
                         application/json:
                             schema:
@@ -958,7 +958,7 @@ paths:
             description: |
                 Menghapus data asesmen awal medis Gawat Darurat (IGD) dari database.
                 - Hanya dokter pembuat yang berhak menghapus data asesmen.
-                - Batas waktu penghapusan maksimal 48 jam sejak waktu registrasi IGD.
+                - Batas waktu penghapusan maksimal 24 jam sejak selesai layanan rawat jalan/IGD (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak dari penghapusan.
             security:
                 - BearerAuth: []
@@ -1019,7 +1019,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan/IGD
                     content:
                         application/json:
                             schema:
@@ -1434,7 +1434,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam pasca-pulang
                     content:
                         application/json:
                             schema:
@@ -1547,7 +1547,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam pasca-pulang
                     content:
                         application/json:
                             schema:
@@ -1783,7 +1783,7 @@ paths:
                 Menyimpan data asesmen awal medis Rawat Jalan Kebidanan & Kandungan (Obgyn) baru untuk kunjungan pasien.
                 - `no_rawat` pada request body harus cocok dengan token `id_kunjungan` di path URL.
                 - Waktu penilaian medis tidak boleh sebelum registrasi pasien dan tidak boleh melebihi waktu saat ini.
-                - Batas waktu pengisian maksimal 48 jam sejak waktu registrasi kunjungan rawat jalan kandungan.
+                - Batas waktu pengisian maksimal 24 jam sejak selesai layanan rawat jalan kandungan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak.
                 - Pasien BPJS tetap dapat diinputkan asesmen awalnya walaupun billing klaim sudah berstatus lunas bayar.
                 - Pencegahan duplikasi: hanya diizinkan 1 asesmen awal medis rawat jalan kandungan (obgyn) per nomor rawat.
@@ -1855,7 +1855,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melewati batas waktu 48 jam dari waktu registrasi pasien
+                    description: Melewati batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi)
                     content:
                         application/json:
                             schema:
@@ -1869,7 +1869,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Penilaian medis tidak dapat disimpan, melewati batas 48 jam
+                                        example: Penilaian medis tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data registrasi kunjungan pasien tidak ditemukan
                     content:
@@ -1908,7 +1908,7 @@ paths:
             description: |
                 Memperbarui data asesmen awal medis Rawat Jalan Kebidanan & Kandungan (Obgyn).
                 - Hanya dokter pembuat yang berhak memperbarui data asesmen.
-                - Batas waktu perubahan maksimal 48 jam sejak waktu registrasi kunjungan rawat jalan kandungan.
+                - Batas waktu perubahan maksimal 24 jam sejak selesai layanan rawat jalan kandungan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak dari perubahan.
                 - Waktu penilaian medis tidak boleh sebelum registrasi pasien dan tidak boleh melebihi waktu saat ini.
             security:
@@ -1979,7 +1979,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan
                     content:
                         application/json:
                             schema:
@@ -2032,7 +2032,7 @@ paths:
             description: |
                 Menghapus data asesmen awal medis Rawat Jalan Kebidanan & Kandungan (Obgyn) dari database.
                 - Hanya dokter pembuat yang berhak menghapus data asesmen.
-                - Batas waktu penghapusan maksimal 48 jam sejak waktu registrasi kunjungan rawat jalan kandungan.
+                - Batas waktu penghapusan maksimal 24 jam sejak selesai layanan rawat jalan kandungan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien berstatus rawat inap yang telah keluar/checkout kamar inap ditolak dari penghapusan.
             security:
                 - BearerAuth: []
@@ -2093,7 +2093,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan
                     content:
                         application/json:
                             schema:
@@ -2508,7 +2508,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam pasca-pulang
                     content:
                         application/json:
                             schema:
@@ -2621,7 +2621,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam
+                    description: Bukan dokter pembuat data atau melewati batas waktu 48 jam pasca-pulang
                     content:
                         application/json:
                             schema:

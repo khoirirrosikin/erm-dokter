@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"erm-dokter/internal/pkg/database"
+	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
 	"erm-dokter/internal/shared/formatter"
 )
@@ -21,6 +22,7 @@ type Repository interface {
 	DetailKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*KunjunganRawatJalan, error)
 	RiwayatKunjunganPasien(ctx context.Context, noRM string) ([]KunjunganRawatJalan, error)
 	GetWaktuRegistrasi(ctx context.Context, noRawat string) (tanggal string, jam string, exists bool, err error)
+	GetWaktuSelesaiLayananRalan(ctx context.Context, noRawat, tglRegistrasi string) (tanggal string, jam string, sumber string, err error)
 	GetInfoRegistrasi(ctx context.Context, noRawat string) (*InfoRegistrasiPasien, error)
 	GetInfoPanggilAntrean(ctx context.Context, noRawat string, kodeDokter string) (*InfoPanggilAntrean, error)
 	GetInfoUpdateStatusKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*InfoUpdateStatusKunjungan, error)
@@ -721,6 +723,71 @@ func (r *repository) GetWaktuRegistrasi(ctx context.Context, noRawat string) (st
 		return "", "", false, fmt.Errorf("gagal query waktu registrasi: %w", err)
 	}
 	return tanggalRegistrasi, jamRegistrasi, true, nil
+}
+
+const minTanggalLayananRalanFallback = "2000-01-01"
+
+var minTanggalLayananRalanFallbackTime = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func normalizeMinTanggalLayananRalan(tglRegistrasi string) string {
+	tglMin := strings.TrimSpace(tglRegistrasi)
+	if !shared.IsNonZeroDate(tglMin) {
+		return minTanggalLayananRalanFallback
+	}
+	parsed, err := time.Parse("2006-01-02", tglMin)
+	if err != nil || parsed.Before(minTanggalLayananRalanFallbackTime) {
+		return minTanggalLayananRalanFallback
+	}
+	return parsed.Format("2006-01-02")
+}
+
+func (r *repository) GetWaktuSelesaiLayananRalan(ctx context.Context, noRawat, tglRegistrasi string) (string, string, string, error) {
+	tglMin := normalizeMinTanggalLayananRalan(tglRegistrasi)
+
+	const queryObat = `
+		SELECT
+			COALESCE(DATE_FORMAT(tgl_perawatan, '%Y-%m-%d'), ''),
+			COALESCE(TIME_FORMAT(jam, '%H:%i:%s'), '')
+		FROM detail_pemberian_obat
+		WHERE no_rawat = ? AND status = 'Ralan' AND tgl_perawatan >= ?
+		ORDER BY tgl_perawatan ASC, jam ASC
+		LIMIT 1
+	`
+	var tanggal, jam string
+	err := r.db.QueryRowContext(ctx, queryObat, noRawat, tglMin).Scan(&tanggal, &jam)
+	if err == nil {
+		tanggal = strings.TrimSpace(tanggal)
+		jam = strings.TrimSpace(jam)
+		if shared.IsNonZeroDate(tanggal) {
+			return tanggal, jam, "pemberian_obat", nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", fmt.Errorf("gagal query waktu pemberian obat ralan: %w", err)
+	}
+
+	const queryPemeriksaan = `
+		SELECT
+			COALESCE(DATE_FORMAT(tgl_perawatan, '%Y-%m-%d'), ''),
+			COALESCE(TIME_FORMAT(jam_rawat, '%H:%i:%s'), '')
+		FROM pemeriksaan_ralan
+		WHERE no_rawat = ? AND tgl_perawatan >= ?
+		ORDER BY tgl_perawatan ASC, jam_rawat ASC
+		LIMIT 1
+	`
+	tanggal, jam = "", ""
+	err = r.db.QueryRowContext(ctx, queryPemeriksaan, noRawat, tglMin).Scan(&tanggal, &jam)
+	if err == nil {
+		tanggal = strings.TrimSpace(tanggal)
+		jam = strings.TrimSpace(jam)
+		if shared.IsNonZeroDate(tanggal) {
+			return tanggal, jam, "pemeriksaan_ralan", nil
+		}
+		return "", "", "", nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", nil
+	}
+	return "", "", "", fmt.Errorf("gagal query waktu pemeriksaan ralan: %w", err)
 }
 
 func (r *repository) GetInfoRegistrasi(ctx context.Context, noRawat string) (*InfoRegistrasiPasien, error) {

@@ -21,6 +21,7 @@ type Service interface {
 	DetailKunjungan(ctx context.Context, noRawat string, kodeDokter string) (*KunjunganRawatJalan, error)
 	RiwayatKunjunganPasien(ctx context.Context, noRM string) ([]KunjunganRawatJalan, error)
 	GetWaktuRegistrasi(ctx context.Context, noRawat string) (tanggal string, jam string, exists bool, err error)
+	GetWaktuAcuanRalan(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error)
 	GetInfoRegistrasi(ctx context.Context, noRawat string) (*InfoRegistrasiPasien, error)
 	CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (exists bool, authorized bool, err error)
 	PanggilAntrean(ctx context.Context, noRawat string, kdPoli string, kodeDokter string) (*HasilPanggilAntrean, error)
@@ -115,6 +116,62 @@ func (s *service) GetWaktuRegistrasi(ctx context.Context, noRawat string) (strin
 		return "", "", false, err
 	}
 	return tanggalRegistrasi, jamRegistrasi, exists, nil
+}
+
+func (s *service) GetWaktuAcuanRalan(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error) {
+	noRawat = strings.TrimSpace(noRawat)
+	if noRawat == "" {
+		return waktuRegistrasi, "registrasi", nil
+	}
+
+	tglReg := ""
+	if !waktuRegistrasi.IsZero() {
+		tglReg = waktuRegistrasi.Format("2006-01-02")
+	}
+
+	tgl, jam, sumber, err := s.repo.GetWaktuSelesaiLayananRalan(ctx, noRawat, tglReg)
+	if err != nil {
+		s.log.Error("Gagal query waktu selesai layanan ralan %s: %v", noRawat, err)
+		return time.Time{}, "", err
+	}
+
+	if !shared.IsNonZeroDate(tgl) {
+		return waktuRegistrasi, "registrasi", nil
+	}
+
+	waktuLayanan, errParse := shared.ParseWaktu(tgl, jam)
+	if errParse != nil {
+		s.log.Warn("Waktu selesai layanan ralan tidak valid untuk no_rawat %s (%s %s, sumber=%s): %v; fallback ke registrasi", noRawat, tgl, jam, sumber, errParse)
+		return waktuRegistrasi, "registrasi", nil
+	}
+
+	if (!waktuRegistrasi.IsZero() && waktuLayanan.Before(waktuRegistrasi)) || waktuLayanan.After(time.Now().Add(5*time.Minute)) {
+		s.log.Warn("Waktu selesai layanan ralan di luar batas wajar untuk no_rawat %s (%s %s, sumber=%s); fallback ke registrasi", noRawat, tgl, jam, sumber)
+		return waktuRegistrasi, "registrasi", nil
+	}
+
+	sumber = strings.TrimSpace(sumber)
+	if sumber == "pemeriksaan_ralan" && !waktuRegistrasi.IsZero() && waktuLayanan.After(waktuRegistrasi.Add(24*time.Hour)) {
+		s.log.Warn("Waktu pemeriksaan_ralan melebihi batas 24 jam sejak registrasi untuk no_rawat %s (%s %s); fallback ke registrasi", noRawat, tgl, jam)
+		return waktuRegistrasi, "registrasi", nil
+	}
+
+	if sumber == "" {
+		sumber = "registrasi"
+	}
+
+	return waktuLayanan, sumber, nil
+}
+
+func labelSumberWaktuAcuanRalan(sumber string) string {
+	switch sumber {
+	case "pemberian_obat":
+		return "pemberian obat"
+	case "pemeriksaan_ralan":
+		return "pemeriksaan rawat jalan"
+	default:
+		return "registrasi"
+	}
 }
 
 func (s *service) GetInfoRegistrasi(ctx context.Context, noRawat string) (*InfoRegistrasiPasien, error) {
@@ -236,9 +293,16 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 		}
 		batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
 		if now.After(batasWaktu) {
-			return nil, apperror.NewForbiddenError(
-				fmt.Sprintf("Antrean kunjungan tidak dapat dipanggil, melewati batas %d jam sejak registrasi", s.maxEditJam),
-			)
+			waktuAcuan, sumberAcuan, errAcuan := s.GetWaktuAcuanRalan(ctx, noRawat, waktuRegistrasi)
+			if errAcuan != nil {
+				return nil, errAcuan
+			}
+			batasWaktu = waktuAcuan.Add(time.Duration(s.maxEditJam) * time.Hour)
+			if now.After(batasWaktu) {
+				return nil, apperror.NewForbiddenError(
+					fmt.Sprintf("Antrean kunjungan tidak dapat dipanggil, melewati batas %d jam sejak %s", s.maxEditJam, labelSumberWaktuAcuanRalan(sumberAcuan)),
+				)
+			}
 		}
 	}
 
@@ -407,9 +471,16 @@ func (s *service) UpdateStatusPasien(ctx context.Context, noRawat string, kodeDo
 		}
 		batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
 		if now.After(batasWaktu) {
-			return nil, apperror.NewForbiddenError(
-				fmt.Sprintf("Status pemeriksaan kunjungan tidak dapat diubah, melewati batas %d jam sejak registrasi", s.maxEditJam),
-			)
+			waktuAcuan, sumberAcuan, errAcuan := s.GetWaktuAcuanRalan(ctx, noRawat, waktuRegistrasi)
+			if errAcuan != nil {
+				return nil, errAcuan
+			}
+			batasWaktu = waktuAcuan.Add(time.Duration(s.maxEditJam) * time.Hour)
+			if now.After(batasWaktu) {
+				return nil, apperror.NewForbiddenError(
+					fmt.Sprintf("Status pemeriksaan kunjungan tidak dapat diubah, melewati batas %d jam sejak %s", s.maxEditJam, labelSumberWaktuAcuanRalan(sumberAcuan)),
+				)
+			}
 		}
 	}
 

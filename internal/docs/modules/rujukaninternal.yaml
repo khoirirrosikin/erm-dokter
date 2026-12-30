@@ -167,7 +167,7 @@ paths:
                 - Hanya dokter penanggung jawab kunjungan (DPJP utama) atau dokter konsulen yang telah terdaftar pada kunjungan tersebut yang berhak membuat rujukan internal (`403 Forbidden` bagi dokter lain).
                 - Rujukan tidak dapat ditujukan ke dokter yang sedang login maupun balik ke DPJP utama kunjungan.
                 - Pasien tidak dapat dirujuk ke dokter tujuan yang sama lebih dari satu kali dalam satu kunjungan.
-                - Rujukan hanya dapat dibuat dalam batas waktu maksimal 48 jam sejak pasien terdaftar di rawat jalan dan tidak berlaku untuk kunjungan berstatus `Batal`.
+                - Rujukan hanya dapat dibuat dalam batas waktu maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi) dan tidak berlaku untuk kunjungan berstatus `Batal`.
                 - Pasien penjamin terkunci (default BPJS) yang sudah berstatus `Sudah Bayar` tidak dapat dibuatkan rujukan baru.
             security:
                 - BearerAuth: []
@@ -244,7 +244,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melebihi batas waktu maksimal 48 jam
+                    description: Melebihi batas waktu maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi)
                     content:
                         application/json:
                             schema:
@@ -258,7 +258,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Rujukan internal tidak dapat disimpan, melebihi batas 48 jam
+                                        example: Rujukan internal tidak dapat disimpan, melebihi batas 24 jam
                 "404":
                     description: Data registrasi kunjungan pasien tidak ditemukan
                     content:
@@ -300,9 +300,9 @@ paths:
 
                 ### Ketentuan & Aturan:
                 - Hanya DPJP utama atau dokter konsulen pada kunjungan terkait yang berhak membatalkan rujukan (`403 Forbidden` bagi dokter lain), dan dokter tidak dapat membatalkan rujukan yang ditujukan kepada dirinya sendiri.
-                - Rujukan tidak dapat dibatalkan (`403 Forbidden`) apabila dokter tujuan sudah menginputkan aktivitas klinis pada kunjungan tersebut (pemeriksaan SOAPIE, penilaian awal medis, atau resep obat).
+                - Rujukan tidak dapat dibatalkan (`403 Forbidden`) apabila dokter tujuan sudah menginputkan aktivitas klinis pada kunjungan tersebut (pemeriksaan SOAPIE, penilaian awal medis, resep obat, resume pasien, laboratorium, atau radiologi).
                 - Rujukan yang dibatalkan harus sesuai dengan kunjungan pasien yang dipilih.
-                - Pembatalan rujukan hanya dapat dilakukan dalam batas waktu maksimal 48 jam sejak pasien terdaftar.
+                - Pembatalan rujukan hanya dapat dilakukan dalam batas waktu maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - Pasien penjamin terkunci (default BPJS) yang sudah berstatus `Sudah Bayar` tidak dapat dibatalkan rujukannya.
             security:
                 - BearerAuth: []
@@ -375,7 +375,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Data rujukan tidak sesuai dengan kunjungan atau melewati batas waktu 48 jam
+                    description: Data rujukan tidak sesuai dengan kunjungan atau melewati batas waktu 24 jam sejak selesai layanan rawat jalan
                     content:
                         application/json:
                             schema:
@@ -389,7 +389,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Rujukan internal tidak dapat dihapus, melebihi batas 48 jam
+                                        example: Rujukan internal tidak dapat dihapus, melebihi batas 24 jam
                 "404":
                     description: Data rujukan internal atau registrasi kunjungan pasien tidak ditemukan
                     content:

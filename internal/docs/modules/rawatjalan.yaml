@@ -240,7 +240,7 @@ paths:
             tags: [Rawat Jalan]
             summary: Update Status Pemeriksaan Pasien Rawat Jalan
             description: |
-                Memperbarui status pemeriksaan kunjungan rawat jalan (kolom `stts` di `reg_periksa`) dalam batas jam registrasi (`MAX_EDIT_REKAM_MEDIS_JAM`) dan bukan jadwal masa depan.
+                Memperbarui status pemeriksaan kunjungan rawat jalan (kolom `stts` di `reg_periksa`) dalam batas 24 jam sejak selesai layanan rawat jalan (`MAX_EDIT_REKAM_MEDIS_RALAN_JAM`, dihitung dari pemberian obat/pemeriksaan rawat jalan atau fallback waktu registrasi) dan bukan jadwal masa depan.
                 - Dokter utama (`reg_periksa.kd_dokter`) maupun dokter konsulen rujukan internal (`rujukan_internal_poli`) dapat memperbarui status pemeriksaan non-batal pada kunjungan aktif.
                 - Pengubahan ke status `Batal` maupun pemulihan keluar dari status `Batal` hanya diizinkan bagi dokter utama kunjungan (`reg_periksa.kd_dokter`).
                 - Pengubahan ke status `Batal` ditolak apabila kunjungan sudah masuk Rawat Inap (`Ranap` / memiliki `kamar_inap`), sudah berstatus `Sudah Bayar`, atau masih memiliki transaksi aktif (rujukan internal, resep obat, radiologi, atau laboratorium).
@@ -280,14 +280,14 @@ paths:
                 "401":
                     description: Tidak terautentikasi
                 "403":
-                    description: Dokter tidak berwenang memperbarui status kunjungan ini, melewati batas waktu registrasi, atau terkunci status pembayaran Sudah Bayar
+                    description: Dokter tidak berwenang memperbarui status kunjungan ini, melewati batas 24 jam sejak selesai layanan rawat jalan, atau terkunci status pembayaran Sudah Bayar
                 "404":
                     description: Data kunjungan pasien tidak ditemukan
     /api/v1/rawat-jalan/{id_kunjungan}/panggil:
         post:
             tags: [Rawat Jalan]
             summary: Panggil Antrean Pasien ke Display
-            description: Mengirim instruksi panggilan pasien ke server display antrean poli berdasarkan encrypted ID kunjungan. Hanya dokter pemeriksa (dokter poli asal atau dokter rujukan internal) yang berwenang memanggil antrean pada kunjungan aktif yang belum melewati batas jam registrasi dan bukan jadwal masa depan.
+            description: Mengirim instruksi panggilan pasien ke server display antrean poli berdasarkan encrypted ID kunjungan. Hanya dokter pemeriksa (dokter poli asal atau dokter rujukan internal) yang berwenang memanggil antrean pada kunjungan aktif yang belum melewati batas 24 jam sejak selesai layanan rawat jalan (`MAX_EDIT_REKAM_MEDIS_RALAN_JAM`) dan bukan jadwal masa depan.
             security:
                 - BearerAuth: []
             parameters:
@@ -329,7 +329,7 @@ paths:
                 "401":
                     description: Tidak terautentikasi
                 "403":
-                    description: Dokter tidak berwenang memanggil antrean kunjungan ini atau melewati batas waktu registrasi
+                    description: Dokter tidak berwenang memanggil antrean kunjungan ini atau melewati batas 24 jam sejak selesai layanan rawat jalan
                 "404":
                     description: Data kunjungan pasien tidak ditemukan
 components:

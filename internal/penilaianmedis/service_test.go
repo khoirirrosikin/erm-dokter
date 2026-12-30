@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,12 +222,13 @@ func (m *mockRepository) HapusPenilaianMedisRanapKandungan(ctx context.Context, 
 
 type mockRawatJalanService struct {
 	rawatjalan.Service
-	tglReg, jamReg string
-	stts           string
-	kodeDokter     string
-	exists         bool
-	err            error
-	cekAksesFn     func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+	tglReg, jamReg       string
+	stts                 string
+	kodeDokter           string
+	exists               bool
+	err                  error
+	cekAksesFn           func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+	getWaktuAcuanRalanFn func(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error)
 }
 
 func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
@@ -247,6 +249,12 @@ func (m *mockRawatJalanService) RiwayatKunjunganPasien(ctx context.Context, noRM
 }
 func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat string) (string, string, bool, error) {
 	return m.tglReg, m.jamReg, m.exists, m.err
+}
+func (m *mockRawatJalanService) GetWaktuAcuanRalan(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error) {
+	if m.getWaktuAcuanRalanFn != nil {
+		return m.getWaktuAcuanRalanFn(ctx, noRawat, waktuRegistrasi)
+	}
+	return waktuRegistrasi, "registrasi", nil
 }
 func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
 	if m.err != nil {
@@ -2852,6 +2860,128 @@ func TestPenilaianMedis_Round1C_OtorisasiRanap(t *testing.T) {
 		repo.detailRanapKandunganData = &PenilaianMedisRanapKandungan{NoRawat: noRawat, KodeDokter: "DR_REG"}
 		if _, err := svc.SimpanPenilaianMedisRanapKandungan(context.Background(), "DR_REG", noRawat, simpanReq); err != nil {
 			t.Fatalf("expected registration doctor allowed on SimpanPenilaianMedisRanapKandungan, got %v", err)
+		}
+	})
+}
+
+func TestPenilaianMedis_WaktuAcuanRalan24Jam(t *testing.T) {
+	now := time.Now()
+	noRawat := "2026/04/22/000150"
+	ts := now.Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
+	makeReq := func() SimpanPenilaianMedisRalanRequest {
+		return SimpanPenilaianMedisRalanRequest{
+			NoRawat: noRawat,
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{
+				TanggalPenilaian: ts,
+				KeluhanUtama:     "Demam",
+				Diagnosis:        "Febris",
+				TataLaksana:      "PCT",
+			},
+		}
+	}
+
+	t.Run("Diizinkan bila >24j dari registrasi tetapi <=24j dari pemberian_obat", func(t *testing.T) {
+		reg30h := now.Add(-30 * time.Hour)
+		acuan10h := now.Add(-10 * time.Hour)
+		called := false
+		rj := &mockRawatJalanService{
+			tglReg: reg30h.Format("2006-01-02"),
+			jamReg: reg30h.Format("15:04:05"),
+			exists: true,
+			getWaktuAcuanRalanFn: func(ctx context.Context, nr string, waktuRegistrasi time.Time) (time.Time, string, error) {
+				called = true
+				return acuan10h, "pemberian_obat", nil
+			},
+		}
+		repo := &mockRepository{detailData: &PenilaianMedisRalan{NoRawat: noRawat}}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, makeReq()); err != nil {
+			t.Fatalf("expected allowed within 24h from pemberian_obat, got %v", err)
+		}
+		if !called {
+			t.Fatal("expected GetWaktuAcuanRalan to be called when registration > 24h")
+		}
+	})
+
+	t.Run("Diizinkan bila >24j dari registrasi tetapi <=24j dari pemeriksaan_ralan", func(t *testing.T) {
+		reg30h := now.Add(-30 * time.Hour)
+		acuan12h := now.Add(-12 * time.Hour)
+		rj := &mockRawatJalanService{
+			tglReg: reg30h.Format("2006-01-02"),
+			jamReg: reg30h.Format("15:04:05"),
+			exists: true,
+			getWaktuAcuanRalanFn: func(ctx context.Context, nr string, waktuRegistrasi time.Time) (time.Time, string, error) {
+				return acuan12h, "pemeriksaan_ralan", nil
+			},
+		}
+		repo := &mockRepository{detailData: &PenilaianMedisRalan{NoRawat: noRawat}}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, makeReq()); err != nil {
+			t.Fatalf("expected allowed within 24h from pemeriksaan_ralan, got %v", err)
+		}
+	})
+
+	t.Run("Ditolak 403 bila >24j dari pemeriksaan_ralan dan log detail memuat sumber serta waktu acuan", func(t *testing.T) {
+		reg40h := now.Add(-40 * time.Hour)
+		acuan26h := now.Add(-26 * time.Hour)
+		rj := &mockRawatJalanService{
+			tglReg: reg40h.Format("2006-01-02"),
+			jamReg: reg40h.Format("15:04:05"),
+			exists: true,
+			getWaktuAcuanRalanFn: func(ctx context.Context, nr string, waktuRegistrasi time.Time) (time.Time, string, error) {
+				return acuan26h, "pemeriksaan_ralan", nil
+			},
+		}
+		repo := &mockRepository{detailData: &PenilaianMedisRalan{NoRawat: noRawat}}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		_, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, makeReq())
+		var fErr *apperror.ForbiddenError
+		if !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError, got %T (%v)", err, err)
+		}
+		if !strings.Contains(fErr.LogDetail, "pemeriksaan_ralan") || !strings.Contains(fErr.LogDetail, acuan26h.Format("2006-01-02 15:04:05")) {
+			t.Fatalf("expected LogDetail to contain sumberAcuan and waktuAcuan, got %q", fErr.LogDetail)
+		}
+	})
+
+	t.Run("Error dari GetWaktuAcuanRalan dipropagasi", func(t *testing.T) {
+		reg30h := now.Add(-30 * time.Hour)
+		expectedErr := errors.New("db waktu acuan down")
+		rj := &mockRawatJalanService{
+			tglReg: reg30h.Format("2006-01-02"),
+			jamReg: reg30h.Format("15:04:05"),
+			exists: true,
+			getWaktuAcuanRalanFn: func(ctx context.Context, nr string, waktuRegistrasi time.Time) (time.Time, string, error) {
+				return time.Time{}, "", expectedErr
+			},
+		}
+		repo := &mockRepository{detailData: &PenilaianMedisRalan{NoRawat: noRawat}}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		_, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, makeReq())
+		if !errors.Is(err, expectedErr) {
+			t.Fatalf("expected error %v, got %v", expectedErr, err)
+		}
+	})
+
+	t.Run("Langsung lolos tanpa memanggil GetWaktuAcuanRalan bila <=24j dari registrasi", func(t *testing.T) {
+		reg2h := now.Add(-2 * time.Hour)
+		called := false
+		rj := &mockRawatJalanService{
+			tglReg: reg2h.Format("2006-01-02"),
+			jamReg: reg2h.Format("15:04:05"),
+			exists: true,
+			getWaktuAcuanRalanFn: func(ctx context.Context, nr string, waktuRegistrasi time.Time) (time.Time, string, error) {
+				called = true
+				return time.Time{}, "", errors.New("should not be called")
+			},
+		}
+		repo := &mockRepository{detailData: &PenilaianMedisRalan{NoRawat: noRawat}}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, makeReq()); err != nil {
+			t.Fatalf("expected allowed within 24h from registration, got %v", err)
+		}
+		if called {
+			t.Fatal("expected GetWaktuAcuanRalan NOT to be called when registration <= 24h")
 		}
 	})
 }

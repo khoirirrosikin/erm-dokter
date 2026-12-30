@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -795,6 +796,204 @@ func TestDaftarAntreanDokter_OutOfBoundsShortCircuitAndLimitClamp(t *testing.T) 
 		}
 		if _, _, err := repo.DaftarAntreanDokter(context.Background(), "", filter); err == nil {
 			t.Fatal("expected error when unsanitized filter requests excessive merge window")
+		}
+	})
+}
+
+func TestGetWaktuSelesaiLayananRalan(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("Prioritas 1: mengembalikan waktu dari detail_pemberian_obat status Ralan tanpa query fallback", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			if strings.Contains(query, "FROM detail_pemberian_obat") {
+				return &stubRows{
+					cols: []string{"tgl", "jam"},
+					data: [][]driver.Value{{"2026-04-22", "10:15:30"}},
+				}, nil
+			}
+			t.Errorf("tidak seharusnya query fallback ketika DPO Ralan ditemukan: %s", query)
+			return &stubRows{cols: []string{"tgl", "jam"}}, nil
+		})
+
+		repo := NewRepository(db)
+		tgl, jam, sumber, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000001", "2026-04-22")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if tgl != "2026-04-22" || jam != "10:15:30" || sumber != "pemberian_obat" {
+			t.Fatalf("unexpected result: tgl=%q jam=%q sumber=%q", tgl, jam, sumber)
+		}
+
+		calls := drv.getCalls()
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 query call, got %d", len(calls))
+		}
+		q := calls[0].query
+		for _, fragment := range []string{
+			"FROM detail_pemberian_obat",
+			"WHERE no_rawat = ? AND status = 'Ralan' AND tgl_perawatan >= ?",
+			"ORDER BY tgl_perawatan ASC, jam ASC",
+			"LIMIT 1",
+		} {
+			if !strings.Contains(q, fragment) {
+				t.Errorf("missing expected query fragment %q in:\n%s", fragment, q)
+			}
+		}
+		if strings.Contains(strings.ToUpper(q), "FOR UPDATE") {
+			t.Errorf("query must be read-only without FOR UPDATE:\n%s", q)
+		}
+		if len(calls[0].args) != 2 || calls[0].args[0].Value != "2026/04/22/000001" || calls[0].args[1].Value != "2026-04-22" {
+			t.Errorf("unexpected args: %+v", calls[0].args)
+		}
+	})
+
+	t.Run("Prioritas 2: fallback ke pemeriksaan_ralan saat DPO kosong", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			switch {
+			case strings.Contains(query, "FROM detail_pemberian_obat"):
+				return &stubRows{cols: []string{"tgl", "jam"}}, nil
+			case strings.Contains(query, "FROM pemeriksaan_ralan"):
+				return &stubRows{
+					cols: []string{"tgl", "jam"},
+					data: [][]driver.Value{{"2026-04-22", "09:45:00"}},
+				}, nil
+			default:
+				t.Errorf("unexpected query: %s", query)
+				return &stubRows{cols: []string{"tgl", "jam"}}, nil
+			}
+		})
+
+		repo := NewRepository(db)
+		tgl, jam, sumber, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000002", "2026-04-22")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if tgl != "2026-04-22" || jam != "09:45:00" || sumber != "pemeriksaan_ralan" {
+			t.Fatalf("unexpected result: tgl=%q jam=%q sumber=%q", tgl, jam, sumber)
+		}
+
+		calls := drv.getCalls()
+		if len(calls) != 2 {
+			t.Fatalf("expected 2 query calls, got %d", len(calls))
+		}
+		q2 := calls[1].query
+		for _, fragment := range []string{
+			"FROM pemeriksaan_ralan",
+			"WHERE no_rawat = ? AND tgl_perawatan >= ?",
+			"ORDER BY tgl_perawatan ASC, jam_rawat ASC",
+			"LIMIT 1",
+		} {
+			if !strings.Contains(q2, fragment) {
+				t.Errorf("missing expected query fragment %q in:\n%s", fragment, q2)
+			}
+		}
+		if strings.Contains(strings.ToUpper(q2), "FOR UPDATE") {
+			t.Errorf("query must be read-only without FOR UPDATE:\n%s", q2)
+		}
+		if len(calls[1].args) != 2 || calls[1].args[0].Value != "2026/04/22/000002" || calls[1].args[1].Value != "2026-04-22" {
+			t.Errorf("unexpected args: %+v", calls[1].args)
+		}
+	})
+
+	t.Run("DPO tanggal korup 0000-00-00 diabaikan dan fallback ke pemeriksaan_ralan", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			if strings.Contains(query, "FROM detail_pemberian_obat") {
+				return &stubRows{
+					cols: []string{"tgl", "jam"},
+					data: [][]driver.Value{{"0000-00-00", "00:00:00"}},
+				}, nil
+			}
+			return &stubRows{
+				cols: []string{"tgl", "jam"},
+				data: [][]driver.Value{{"2026-04-22", "11:00:00"}},
+			}, nil
+		})
+
+		repo := NewRepository(db)
+		tgl, jam, sumber, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000003", "2026-04-22")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if tgl != "2026-04-22" || jam != "11:00:00" || sumber != "pemeriksaan_ralan" {
+			t.Fatalf("expected fallback to pemeriksaan_ralan, got tgl=%q jam=%q sumber=%q", tgl, jam, sumber)
+		}
+		if len(drv.getCalls()) != 2 {
+			t.Fatalf("expected 2 queries, got %d", len(drv.getCalls()))
+		}
+	})
+
+	t.Run("Tidak ada data di kedua tabel mengembalikan string kosong dan nil error", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
+			return &stubRows{cols: []string{"tgl", "jam"}}, nil
+		})
+
+		repo := NewRepository(db)
+		tgl, jam, sumber, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000004", "2026-04-22")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if tgl != "" || jam != "" || sumber != "" {
+			t.Fatalf("expected empty result, got tgl=%q jam=%q sumber=%q", tgl, jam, sumber)
+		}
+		if len(drv.getCalls()) != 2 {
+			t.Fatalf("expected 2 queries, got %d", len(drv.getCalls()))
+		}
+	})
+
+	t.Run("tglRegistrasi kosong atau korup fallback ke 2000-01-01", func(t *testing.T) {
+		for _, inputTgl := range []string{"", "   ", "0000-00-00", "0001-01-10"} {
+			db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
+				return &stubRows{cols: []string{"tgl", "jam"}}, nil
+			})
+
+			repo := NewRepository(db)
+			if _, _, _, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000005", inputTgl); err != nil {
+				t.Fatalf("unexpected error for input %q: %v", inputTgl, err)
+			}
+			calls := drv.getCalls()
+			if len(calls) != 2 {
+				t.Fatalf("expected 2 queries for input %q, got %d", inputTgl, len(calls))
+			}
+			for idx, c := range calls {
+				if len(c.args) != 2 || c.args[1].Value != "2000-01-01" {
+					t.Errorf("query %d for input %q expected fallback arg 2000-01-01, got %+v", idx, inputTgl, c.args)
+				}
+			}
+		}
+	})
+
+	t.Run("Error DB pada detail_pemberian_obat langsung dikembalikan tanpa fallback", func(t *testing.T) {
+		dbErr := errors.New("connection lost")
+		db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
+			return nil, dbErr
+		})
+
+		repo := NewRepository(db)
+		_, _, _, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000006", "2026-04-22")
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected wrapped dbErr, got %v", err)
+		}
+		if len(drv.getCalls()) != 1 {
+			t.Fatalf("expected 1 query on DPO error, got %d", len(drv.getCalls()))
+		}
+	})
+
+	t.Run("Error DB pada pemeriksaan_ralan dikembalikan", func(t *testing.T) {
+		dbErr := errors.New("timeout pemeriksaan_ralan")
+		db, drv := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			if strings.Contains(query, "FROM detail_pemberian_obat") {
+				return &stubRows{cols: []string{"tgl", "jam"}}, nil
+			}
+			return nil, dbErr
+		})
+
+		repo := NewRepository(db)
+		_, _, _, err := repo.GetWaktuSelesaiLayananRalan(ctx, "2026/04/22/000007", "2026-04-22")
+		if !errors.Is(err, dbErr) {
+			t.Fatalf("expected wrapped dbErr, got %v", err)
+		}
+		if len(drv.getCalls()) != 2 {
+			t.Fatalf("expected 2 queries, got %d", len(drv.getCalls()))
 		}
 	})
 }

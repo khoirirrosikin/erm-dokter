@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/crypto"
@@ -23,6 +24,7 @@ type mockRawatJalanService struct {
 	detailKunjunganFn        func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.KunjunganRawatJalan, error)
 	riwayatKunjunganPasienFn func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
 	getWaktuRegistrasiFn     func(ctx context.Context, noRawat string) (tanggal string, jam string, exists bool, err error)
+	getWaktuAcuanRalanFn     func(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error)
 	getInfoRegistrasiFn      func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
 	cekAksesKunjunganFn      func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
 	panggilAntreanFn         func(ctx context.Context, noRawat string, kdPoli string, kodeDokter string) (*rawatjalan.HasilPanggilAntrean, error)
@@ -55,6 +57,13 @@ func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat 
 		return m.getWaktuRegistrasiFn(ctx, noRawat)
 	}
 	return "2026-09-03", "08:00:00", true, nil
+}
+
+func (m *mockRawatJalanService) GetWaktuAcuanRalan(ctx context.Context, noRawat string, waktuRegistrasi time.Time) (time.Time, string, error) {
+	if m.getWaktuAcuanRalanFn != nil {
+		return m.getWaktuAcuanRalanFn(ctx, noRawat, waktuRegistrasi)
+	}
+	return waktuRegistrasi, "registrasi", nil
 }
 
 func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {

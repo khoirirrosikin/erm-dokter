@@ -651,12 +651,24 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter, n
 		return apperror.NewBusinessError("Pasien belum terdaftar di kamar inap, gunakan status 'ralan'")
 	}
 
+	now := time.Now()
 	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
-	if time.Now().After(batasWaktu) {
-		return apperror.NewForbiddenError(
-			fmt.Sprintf("Data diagnosa/prosedur tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditRalanJam),
-			fmt.Sprintf("Kunjungan no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
-		)
+	if now.After(batasWaktu) {
+		waktuAcuan, sumberAcuan, err := s.rawatJalanService.GetWaktuAcuanRalan(ctx, noRawat, waktuRegistrasi)
+		if err != nil {
+			s.log.Error("Gagal mengambil waktu acuan rawat jalan no_rawat '%s': %v", noRawat, err)
+			return err
+		}
+		if strings.TrimSpace(sumberAcuan) == "" {
+			sumberAcuan = "registrasi"
+		}
+		batasWaktu = waktuAcuan.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
+		if now.After(batasWaktu) {
+			return apperror.NewForbiddenError(
+				fmt.Sprintf("Data diagnosa/prosedur tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditRalanJam),
+				fmt.Sprintf("Kunjungan no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari %s (%s)", noRawat, aksi, s.maxEditRalanJam, sumberAcuan, waktuAcuan.Format("2006-01-02 15:04:05")),
+			)
+		}
 	}
 
 	return nil

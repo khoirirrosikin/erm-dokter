@@ -185,8 +185,8 @@ paths:
                 Menyimpan catatan pemeriksaan SOAP & TTV baru pada kunjungan pasien.
                 - `no_rawat` di body harus cocok dengan `id_kunjungan`.
                 - Waktu pemeriksaan tidak boleh mendahului waktu registrasi pasien dan tidak boleh melebihi waktu saat ini.
-                - Dibatasi maksimal 48 jam dari waktu registrasi untuk kunjungan rawat jalan.
-                - Memerlukan status kamar aktif untuk kunjungan rawat inap.
+                - Dibatasi maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi) untuk kunjungan rawat jalan.
+                - Memerlukan status kamar aktif atau maksimal 48 jam pasca-pulang untuk kunjungan rawat inap.
             security:
                 - BearerAuth: []
             parameters:
@@ -278,7 +278,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melebihi batas waktu maksimal 48 jam rawat jalan
+                    description: Melebihi batas waktu maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi) atau 48 jam pasca-pulang rawat inap
                     content:
                         application/json:
                             schema:
@@ -292,7 +292,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Pemeriksaan tidak dapat disimpan, melebihi batas 48 jam
+                                        example: Pemeriksaan tidak dapat disimpan, melebihi batas 24 jam
                 "404":
                     description: Data registrasi kunjungan pasien tidak ditemukan
                     content:
@@ -553,8 +553,8 @@ paths:
             description: |
                 Memperbarui catatan pemeriksaan SOAP & TTV.
                 - Hanya dokter pembuat yang berhak memperbarui.
-                - Batas waktu perubahan rekam medis maksimal 48 jam sejak waktu registrasi pasien (rawat jalan).
-                - Memerlukan status kamar aktif (rawat inap).
+                - Batas waktu perubahan rekam medis maksimal 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
+                - Memerlukan status kamar aktif atau maksimal 48 jam pasca-pulang (rawat inap).
                 - Tanggal dan jam pemeriksaan juga dapat diperbarui selama valid dan tidak duplikat.
             security:
                 - BearerAuth: []
@@ -650,7 +650,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Ditolak karena bukan dokter pembuat atau telah melewati batas waktu 48 jam
+                    description: Ditolak karena bukan dokter pembuat atau telah melewati batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:
@@ -703,8 +703,8 @@ paths:
             description: |
                 Menghapus catatan pemeriksaan dari database.
                 - Hanya dokter pembuat yang berhak menghapus.
-                - Batas waktu maksimal penghapusan 48 jam sejak waktu registrasi pasien (rawat jalan).
-                - Memerlukan status kamar aktif (rawat inap).
+                - Batas waktu maksimal penghapusan 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
+                - Memerlukan status kamar aktif atau maksimal 48 jam pasca-pulang (rawat inap).
             security:
                 - BearerAuth: []
             parameters:
@@ -778,7 +778,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Ditolak karena bukan dokter pembuat atau melebihi batas waktu 48 jam
+                    description: Ditolak karena bukan dokter pembuat atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:

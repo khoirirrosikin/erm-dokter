@@ -167,7 +167,7 @@ paths:
 
                 ### Aturan Bisnis & Validasi:
                 - **Isolasi Rawat Jalan**: Pasien yang sudah terdaftar di rawat inap ditolak. Resume medis rawat jalan hanya untuk kunjungan rawat jalan.
-                - **Batas Waktu Relatif 48 Jam**: Pembuatan resume medis ditolak jika waktu sekarang telah melampaui batas 48 jam sejak waktu registrasi kunjungan poliklinik.
+                - **Batas Waktu Relatif 24 Jam**: Pembuatan resume medis ditolak jika waktu sekarang telah melampaui batas 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - **Integritas Entitas Induk**: Nilai `no_rawat` pada request body wajib cocok dengan ID kunjungan pada parameter URL.
                 - **Satu Resume per Kunjungan**: Jika sudah ada resume pada kunjungan tersebut, sistem mengembalikan error 400 (duplikasi data).
             security:
@@ -253,7 +253,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Resume pasien rawat jalan tidak dapat disimpan, melewati batas 48 jam
+                                        example: Resume pasien rawat jalan tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data tidak ditemukan
                     content:
@@ -294,7 +294,7 @@ paths:
 
                 ### Aturan Bisnis & Validasi:
                 - **Proteksi Kepemilikan Dokter Pembuat (403 Forbidden)**: Hanya dokter yang membuat resume awal yang berhak melakukan pembaruan data.
-                - **Proteksi Batas Waktu 48 Jam**: Pembaruan ditolak jika kunjungan rawat jalan telah melewati batas waktu 48 jam sejak waktu registrasi.
+                - **Proteksi Batas Waktu 24 Jam**: Pembaruan ditolak jika kunjungan rawat jalan telah melewati batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
                 - **Isolasi Rawat Jalan**: Pasien yang sudah terdaftar di rawat inap ditolak.
             security:
                 - BearerAuth: []
@@ -420,7 +420,7 @@ paths:
 
                 ### Aturan Bisnis & Validasi:
                 - **Proteksi Kepemilikan Dokter Pembuat (403 Forbidden)**: Hanya dokter pembuat yang berhak menghapus resume.
-                - **Proteksi Batas Waktu 48 Jam**: Penghapusan ditolak jika kunjungan ralan telah melewati batas waktu 48 jam sejak waktu registrasi.
+                - **Proteksi Batas Waktu 24 Jam**: Penghapusan ditolak jika kunjungan ralan telah melewati batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi).
             security:
                 - BearerAuth: []
             parameters:
@@ -784,7 +784,7 @@ paths:
 
                 ### Aturan Bisnis & Validasi:
                 - **Isolasi Rawat Inap**: Pasien wajib pernah terdaftar di kamar inap (`hasRecordKamar = true`).
-                - **Penyelesaian Pasca Rawat (*Discharge Summary*)**: Dapat disimpan baik saat masih dirawat maupun setelah checkout pulang.
+                - **Penyelesaian Pasca Rawat (*Discharge Summary*)**: Dapat disimpan baik saat masih dirawat maupun hingga batas waktu 48 jam pasca-pulang (checkout kamar inap terakhir).
                 - **Integritas Entitas Induk**: Nilai `no_rawat` pada request body wajib cocok dengan ID kunjungan pada parameter URL.
                 - **Satu Resume per Kunjungan**: Jika sudah ada resume pada kunjungan tersebut, sistem mengembalikan error 400 (duplikasi data).
             security:

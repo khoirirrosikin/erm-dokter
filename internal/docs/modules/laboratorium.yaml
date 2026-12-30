@@ -274,7 +274,7 @@ paths:
         post:
             tags: [Laboratorium]
             summary: Simpan Permintaan Laboratorium PK Baru
-            description: Membuat order permintaan pemeriksaan laboratorium Patologi Klinik (PK) baru untuk kunjungan rawat jalan atau rawat inap dengan proteksi batas waktu 48 jam dan kamar inap aktif.
+            description: Membuat order permintaan pemeriksaan laboratorium Patologi Klinik (PK) baru untuk kunjungan rawat jalan atau rawat inap dengan proteksi batas waktu (24 jam sejak selesai layanan Ralan — pemberian obat farmasi / pemeriksaan ralan / registrasi — atau 48 jam pasca-pulang Ranap) dan kamar inap aktif.
             security:
                 - BearerAuth: []
             parameters:
@@ -339,7 +339,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melebihi batas waktu 48 jam rawat jalan
+                    description: Melebihi batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi) atau 48 jam pasca-pulang rawat inap
                     content:
                         application/json:
                             schema:
@@ -353,7 +353,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Permintaan laboratorium tidak dapat disimpan, melewati batas 48 jam
+                                        example: Permintaan laboratorium tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data registrasi kunjungan tidak ditemukan
                     content:
@@ -714,7 +714,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Dilarang mengubah order dokter lain, sudah diproses petugas, atau melebihi 48 jam
+                    description: Dilarang mengubah order dokter lain, sudah diproses petugas, atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:
@@ -821,7 +821,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Dilarang membatalkan order dokter lain, sudah diproses petugas, atau melebihi 48 jam
+                    description: Dilarang membatalkan order dokter lain, sudah diproses petugas, atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:
@@ -875,7 +875,7 @@ paths:
         post:
             tags: [Laboratorium]
             summary: Simpan Permintaan Laboratorium PA Baru
-            description: Membuat order permintaan pemeriksaan laboratorium Patologi Anatomi (PA) baru untuk kunjungan rawat jalan atau rawat inap dengan proteksi batas waktu 48 jam dan kamar inap aktif.
+            description: Membuat order permintaan pemeriksaan laboratorium Patologi Anatomi (PA) baru untuk kunjungan rawat jalan atau rawat inap dengan proteksi batas waktu (24 jam sejak selesai layanan Ralan — pemberian obat farmasi / pemeriksaan ralan / registrasi — atau 48 jam pasca-pulang Ranap) dan kamar inap aktif.
             security:
                 - BearerAuth: []
             parameters:
@@ -940,7 +940,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melebihi batas waktu 48 jam rawat jalan
+                    description: Melebihi batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi) atau 48 jam pasca-pulang rawat inap
                     content:
                         application/json:
                             schema:
@@ -954,7 +954,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Permintaan laboratorium tidak dapat disimpan, melewati batas 48 jam
+                                        example: Permintaan laboratorium tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data registrasi kunjungan tidak ditemukan
                     content:
@@ -1315,7 +1315,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Dilarang mengubah order dokter lain, sudah diproses petugas, atau melebihi 48 jam
+                    description: Dilarang mengubah order dokter lain, sudah diproses petugas, atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:
@@ -1422,7 +1422,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Dilarang membatalkan order dokter lain, sudah diproses petugas, atau melebihi 48 jam
+                    description: Dilarang membatalkan order dokter lain, sudah diproses petugas, atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:
@@ -1476,7 +1476,7 @@ paths:
         post:
             tags: [Laboratorium]
             summary: Simpan Permintaan Laboratorium MB Baru
-            description: Membuat order permintaan pemeriksaan laboratorium Mikrobiologi (MB) baru untuk kunjungan rawat jalan atau rawat inap dengan proteksi batas waktu 48 jam dan kamar inap aktif.
+            description: Membuat order permintaan pemeriksaan laboratorium Mikrobiologi (MB) baru untuk kunjungan rawat jalan atau rawat inap dengan proteksi batas waktu (24 jam sejak selesai layanan Ralan — pemberian obat farmasi / pemeriksaan ralan / registrasi — atau 48 jam pasca-pulang Ranap) dan kamar inap aktif.
             security:
                 - BearerAuth: []
             parameters:
@@ -1541,7 +1541,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Melebihi batas waktu 48 jam rawat jalan
+                    description: Melebihi batas waktu 24 jam sejak selesai layanan rawat jalan (pemberian obat farmasi / pemeriksaan ralan / registrasi) atau 48 jam pasca-pulang rawat inap
                     content:
                         application/json:
                             schema:
@@ -1555,7 +1555,7 @@ paths:
                                         example: false
                                     message:
                                         type: string
-                                        example: Permintaan laboratorium tidak dapat disimpan, melewati batas 48 jam
+                                        example: Permintaan laboratorium tidak dapat disimpan, melewati batas 24 jam
                 "404":
                     description: Data registrasi kunjungan tidak ditemukan
                     content:
@@ -1916,7 +1916,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Dilarang mengubah order dokter lain, sudah diproses petugas, atau melebihi 48 jam
+                    description: Dilarang mengubah order dokter lain, sudah diproses petugas, atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:
@@ -2023,7 +2023,7 @@ paths:
                                         type: string
                                         example: Kredensial login tidak valid atau telah kedaluwarsa
                 "403":
-                    description: Dilarang membatalkan order dokter lain, sudah diproses petugas, atau melebihi 48 jam
+                    description: Dilarang membatalkan order dokter lain, sudah diproses petugas, atau melebihi batas waktu (24 jam sejak selesai layanan Ralan / 48 jam pasca-pulang Ranap)
                     content:
                         application/json:
                             schema:

@@ -638,7 +638,7 @@ components:
                                 type: string
                                 example: Kredensial login tidak valid atau telah kedaluwarsa
         ForbiddenError:
-            description: Akses ditolak karena dokter tidak berwenang pada kunjungan ini, batas waktu 48 jam terlewati, atau status kamar inap tidak valid
+            description: Akses ditolak karena dokter tidak berwenang pada kunjungan ini, batas waktu terlewati (24 jam sejak selesai layanan Ralan — pemberian obat farmasi / pemeriksaan ralan / registrasi — atau 48 jam pasca-pulang Ranap), atau status kamar inap tidak valid
             content:
                 application/json:
                     schema:
@@ -650,7 +650,7 @@ components:
                                 example: false
                             message:
                                 type: string
-                                example: Pelayanan rawat jalan telah melewati batas waktu 48 jam
+                                example: Pelayanan rawat jalan telah melewati batas waktu 24 jam
         NotFoundError:
             description: Master ICD tidak ditemukan atau item diagnosa/prosedur tidak tercatat pada kunjungan
             content:

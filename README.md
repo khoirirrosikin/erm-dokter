@@ -20,7 +20,7 @@ Built entirely with the **Go Standard Library (`net/http`)**, this service trans
 This service decouples the mission-critical **Doctor Clinical Workflow** into an independent, scalable RESTful microservice:
 - **Zero Framework Overhead**: Utilizes Go 1.25+ standard routing (`http.ServeMux`), delivering sub-millisecond response latencies and minimal memory footprint.
 - **Healthcare Privacy by Design**: Protects sensitive internal medical record numbers (`no_rawat`, `no_rkm_medis`, and composite keys) against Insecure Direct Object References (IDOR) using symmetric **AES-256-GCM URL-safe Base64 token obfuscation** in public URLs.
-- **Strict Clinical Integrity**: Implements automated medical validation guards (SOAP consistency, physiological ranges, SATUSEHAT Kemenkes 24h outpatient / 48h post-discharge inpatient locks, DPJP + internal referral horizontal authorization, and dispensing/analytical lifecycle locks).
+- **Strict Clinical Integrity**: Implements automated medical validation guards (SOAP consistency, physiological ranges, SATUSEHAT Kemenkes 24h post-service outpatient / 48h post-discharge inpatient locks, DPJP + internal referral horizontal authorization, and dispensing/analytical lifecycle locks).
 - **Turnkey Observability**: Built-in structured JSON logging integrated seamlessly with a pre-provisioned **Grafana Loki & Promtail** monitoring stack.
 
 ---
@@ -61,7 +61,7 @@ flowchart LR
   - Temperature, Heart Rate, Respiratory Rate, and SpO2 ranges.
   - Neurological Consciousness Scales: **GCS** (Glasgow Coma Scale) and **AVPU** (*Compos Mentis, Somnolence, Sopor, Coma, Alert, Confusion, Voice, Pain, Unresponsive*).
 - **Longitudinal History**: Retrieve chronological cross-visit medical records (`id_pasien`) or encounter-specific records (`id_kunjungan`).
-- **SATUSEHAT Kemenkes Medical Compliance Lock**: Clinical notes are locked against modification or deletion after **24 hours (1×24h)** post-registration for Outpatient (*Ralan*, `MAX_EDIT_REKAM_MEDIS_RALAN_JAM=24`) and **48 hours (2×24h)** post-discharge for Inpatient (*Ranap*, `MAX_EDIT_REKAM_MEDIS_RANAP_JAM=48`), conforming to SATUSEHAT Kemenkes medical record retention and audit policies.
+- **SATUSEHAT Kemenkes Medical Compliance Lock**: Clinical notes are locked against modification or deletion after **24 hours (1×24h)** post-service for Outpatient (*Ralan*, `MAX_EDIT_REKAM_MEDIS_RALAN_JAM=24`, tiered anchor `detail_pemberian_obat` -> `pemeriksaan_ralan` -> `reg_periksa` `+24 jam`) and **48 hours (2×24h)** post-discharge for Inpatient (*Ranap*, `MAX_EDIT_REKAM_MEDIS_RANAP_JAM=48`), conforming to SATUSEHAT Kemenkes medical record retention and audit policies.
 
 ### 5. 📋 Initial Medical Assessments (`internal/penilaianmedis`)
 Specialized initial clinical evaluations tailored to 5 clinical units and medical specialties:
@@ -178,7 +178,7 @@ HTTP Request (Client)
 | **Production IP Whitelisting** | Automatically enforced when `APP_ENV=production` via `ALLOWED_IPS` (IP/CIDR allowlist) and `TRUSTED_PROXIES`, while `/docs*` routes are automatically disabled in production mode. |
 | **PII Log Redaction** | Structured JSON access logs automatically redact sensitive query parameters (`keyword`, `nik`, `no_ktp`, `no_rkm_medis`, `nama` -> `[REDACTED]`) and never log raw HTTP request bodies. |
 | **Resiliency, Timeouts & Payload Guards** | 30-second default context timeout (65 seconds for E-Klaim simulation) and `http.MaxBytesReader` JSON body size limits (`413 Payload Too Large`) to prevent memory and connection pool exhaustion. |
-| **SATUSEHAT Medical Integrity Guard** | SATUSEHAT Kemenkes edit windows: **24 hours (1×24h)** post-registration for Outpatient (*Ralan*) and **48 hours (2×24h)** post-discharge for Inpatient (*Ranap*); analytical & cashier locks on lab/radiology orders; pharmacy dispensing & BPJS Apotek Online bridging locks (`bridging_resep_apotek_bpjs`) on e-prescriptions. |
+| **SATUSEHAT Medical Integrity Guard** | SATUSEHAT Kemenkes edit windows: **24 hours (1×24h)** post-service for Outpatient (*Ralan*, tiered anchor `detail_pemberian_obat` -> `pemeriksaan_ralan` -> `reg_periksa` `+24 jam`) and **48 hours (2×24h)** post-discharge for Inpatient (*Ranap*); analytical & cashier locks on lab/radiology orders; pharmacy dispensing & BPJS Apotek Online bridging locks (`bridging_resep_apotek_bpjs`) on e-prescriptions. |
 
 ---
 
