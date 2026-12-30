@@ -369,6 +369,9 @@ components:
                 tanggal_lahir:
                     type: string
                     example: "1985-05-12"
+                umur:
+                    type: string
+                    example: "40 Th 11 Bl 10 Hr"
                 alamat:
                     type: string
                     example: Jl. Mawar No. 12, Jakarta
@@ -384,6 +387,22 @@ components:
                 nama_dokter_asal:
                     type: string
                     example: dr. Budi, Sp.PD
+                kode_poli_rujukan:
+                    type: string
+                    description: Kode poli tujuan rujukan internal (tampil jika antrean berasal dari rujukan internal)
+                    example: U0002
+                nama_poli_rujukan:
+                    type: string
+                    description: Nama poli tujuan rujukan internal
+                    example: Poli Jantung
+                kode_dokter_rujukan:
+                    type: string
+                    description: Kode dokter konsulen tujuan rujukan internal
+                    example: DR002
+                nama_dokter_rujukan:
+                    type: string
+                    description: Nama dokter konsulen tujuan rujukan internal
+                    example: dr. Andi, Sp.JP
                 kode_penjamin:
                     type: string
                     example: BPJ
@@ -392,7 +411,8 @@ components:
                     example: BPJS Kesehatan
                 status_pemeriksaan:
                     type: string
-                    example: Belum Periksa
+                    enum: [Belum, Sudah, Batal, Berkas Diterima, Dirujuk, Meninggal, Dirawat, Pulang Paksa]
+                    example: Belum
                 status_lanjut:
                     type: string
                     enum: [Ralan, Ranap]
@@ -484,6 +504,10 @@ components:
                     type: string
                     description: Encrypted ID Kunjungan
                     example: "enc_kunjungan_12345"
+                no_rawat:
+                    type: string
+                    description: Nomor rawat kunjungan
+                    example: "2026/04/22/036934"
                 status_pemeriksaan:
                     type: string
                     example: "Sudah"

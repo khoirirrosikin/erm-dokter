@@ -3,7 +3,7 @@ paths:
         get:
             tags: [Penilaian Medis]
             summary: Daftar Opsi Dropdown Penilaian Medis
-            description: Mengambil seluruh daftar opsi dropdown referensi (anamnesis, keadaan umum, tingkat kesadaran, dan status pemeriksaan fisik) untuk formulir asesmen medis dokter.
+            description: Mengambil seluruh daftar opsi dropdown referensi (anamnesis, keadaan umum, tingkat kesadaran, status pemeriksaan fisik, dan kontraksi) untuk formulir asesmen medis dokter.
             security:
                 - BearerAuth: []
             responses:
@@ -2773,6 +2773,10 @@ components:
                     type: array
                     items:
                         $ref: "#/components/schemas/OpsiReferensi"
+                kontraksi:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/OpsiReferensi"
         PenilaianMedisRalan:
             type: object
             properties:
@@ -3515,6 +3519,9 @@ components:
                     type: string
                     example: "Troponin I Positif"
                 diagnosis:
+                    type: string
+                    example: "Acute Anterior STEMI Killip I"
+                tata_laksana:
                     type: string
                     example: "O2 kanul 3 lpm, Aspilet 320mg, Clopidogrel 300mg, Rujuk Cathlab"
         PenilaianMedisRanap:

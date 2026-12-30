@@ -523,7 +523,7 @@ paths:
         put:
             tags: [Resep]
             summary: Perbarui Resep Obat
-            description: Memperbarui data resep obat pasien.
+            description: Memperbarui data resep obat pasien milik dokter yang login. Ditolak (403) jika resep sudah divalidasi/diserahkan farmasi, telah terhubung bridging Apotek BPJS, atau melewati batas jam edit.
             security:
                 - BearerAuth: []
             parameters:
@@ -639,7 +639,7 @@ paths:
         delete:
             tags: [Resep]
             summary: Hapus Resep Obat
-            description: Menghapus atau membatalkan resep obat pasien.
+            description: Menghapus atau membatalkan resep obat pasien milik dokter yang login. Ditolak (403) jika resep sudah divalidasi/diserahkan farmasi, telah terhubung bridging Apotek BPJS, atau melewati batas jam edit.
             security:
                 - BearerAuth: []
             parameters:
@@ -838,6 +838,22 @@ components:
                 jam_peresepan:
                     type: string
                     example: "10:15:00"
+                tanggal_perawatan:
+                    type: string
+                    description: Tanggal validasi farmasi (YYYY-MM-DD, kosong atau 0000-00-00 jika belum divalidasi)
+                    example: "0000-00-00"
+                jam_perawatan:
+                    type: string
+                    description: Jam validasi farmasi (HH:mm:ss, 00:00:00 jika belum divalidasi)
+                    example: "00:00:00"
+                tanggal_penyerahan:
+                    type: string
+                    description: Tanggal penyerahan obat ke pasien (YYYY-MM-DD, kosong atau 0000-00-00 jika belum diserahkan)
+                    example: "0000-00-00"
+                jam_penyerahan:
+                    type: string
+                    description: Jam penyerahan obat ke pasien (HH:mm:ss, 00:00:00 jika belum diserahkan)
+                    example: "00:00:00"
                 status:
                     type: string
                     example: "ralan"
@@ -889,10 +905,10 @@ components:
                     example: "Puyer Batuk Pilek"
                 kode_racik:
                     type: string
-                    example: "PULV"
+                    example: "R01"
                 metode_racik:
                     type: string
-                    example: "Puyer / Serbuk"
+                    example: "Puyer"
                 jumlah_racikan:
                     type: integer
                     example: 10
@@ -953,7 +969,8 @@ components:
                         $ref: "#/components/schemas/ResepDokterInput"
                 resep_racikan:
                     type: array
-                    description: Daftar obat racikan
+                    maxItems: 99
+                    description: Daftar obat racikan (maksimal 99 racikan per resep)
                     items:
                         $ref: "#/components/schemas/ResepRacikanInput"
         ResepDokterInput:
@@ -974,7 +991,8 @@ components:
                     example: 10
                 aturan_pakai:
                     type: string
-                    description: Aturan pakai obat
+                    maxLength: 150
+                    description: Aturan pakai obat (maksimal 150 karakter)
                     example: "3 x 1 tablet sesudah makan"
         ResepRacikanInput:
             type: object
@@ -987,23 +1005,27 @@ components:
             properties:
                 nama_racik:
                     type: string
-                    description: Nama racikan
+                    maxLength: 100
+                    description: Nama racikan (maksimal 100 karakter)
                     example: "Puyer Batuk Pilek"
                 kode_racik:
                     type: string
-                    description: Kode metode racikan (contoh PULV, CAPS)
-                    example: "PULV"
+                    maxLength: 3
+                    description: Kode metode racikan dari master metode_racik (maksimal 3 karakter, contoh R01, R02, R03, R04)
+                    example: "R01"
                 jumlah_racikan:
                     type: integer
                     description: Jumlah racikan
                     example: 10
                 aturan_pakai:
                     type: string
-                    description: Aturan pakai racikan
+                    maxLength: 150
+                    description: Aturan pakai racikan (maksimal 150 karakter)
                     example: "3 x 1 bungkus"
                 keterangan:
                     type: string
-                    description: Keterangan tambahan
+                    maxLength: 50
+                    description: Keterangan tambahan (maksimal 50 karakter)
                     example: "Sebelum tidur"
                 detail:
                     type: array
@@ -1022,7 +1044,8 @@ components:
                     example: "cEHMe-_JrJhDixVUHb0x3VBd8JblVj6FJ8EHaKiZX05gOuGYm7SBxLka84U_"
                 kandungan:
                     type: string
-                    description: Kandungan atau dosis obat
+                    maxLength: 10
+                    description: Kandungan atau dosis obat (maksimal 10 karakter)
                     example: "500 mg"
                 jumlah:
                     type: number

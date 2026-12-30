@@ -28,7 +28,7 @@ paths:
     /api/v1/berkas-digital/{id_berkas}:
         get:
             summary: Secure Stream Berkas Digital Universal (PDF / Gambar)
-            description: Mengalirkan (reverse proxy stream) dokumen PDF atau gambar dari server penyimpanan Khanza secara aman untuk seluruh modul RS (Laboratorium, Radiologi, EKG, USG, dll.).
+            description: Mengalirkan (reverse proxy stream) dokumen PDF atau gambar dari server penyimpanan Khanza secara aman menggunakan token terenkripsi berprefix `berkas:` dengan dukungan HTTP `Range` request (`206 Partial Content`) untuk seluruh modul RS (Laboratorium, Radiologi, EKG, USG, dll.).
             tags:
                 - Berkas Digital
             security:
@@ -37,13 +37,35 @@ paths:
                 - name: id_berkas
                   in: path
                   required: true
-                  description: Token URL berkas terenkripsi
+                  description: Token URL berkas terenkripsi (wajib berformat token `berkas:` dari endpoint sistem)
                   schema:
                     type: string
                     example: "bK8mQ1..."
+                - name: Range
+                  in: header
+                  required: false
+                  description: Byte range opsional untuk streaming parsial PDF/media (contoh `bytes=0-65535`)
+                  schema:
+                    type: string
+                    example: "bytes=0-65535"
             responses:
                 "200":
-                    description: File stream PDF / Gambar
+                    description: File stream PDF / Gambar lengkap
+                    content:
+                        application/pdf:
+                            schema:
+                                type: string
+                                format: binary
+                        image/jpeg:
+                            schema:
+                                type: string
+                                format: binary
+                        image/png:
+                            schema:
+                                type: string
+                                format: binary
+                "206":
+                    description: Partial content stream sesuai header `Range`
                     content:
                         application/pdf:
                             schema:

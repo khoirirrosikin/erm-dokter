@@ -164,10 +164,11 @@ paths:
                 Membuat rujukan internal baru untuk pasien ke dokter dan poliklinik tujuan.
 
                 ### Ketentuan & Aturan:
-                - Rujukan tidak dapat ditujukan ke dokter pemeriksa yang sedang menangani pasien.
+                - Hanya dokter penanggung jawab kunjungan (DPJP utama) atau dokter konsulen yang telah terdaftar pada kunjungan tersebut yang berhak membuat rujukan internal (`403 Forbidden` bagi dokter lain).
+                - Rujukan tidak dapat ditujukan ke dokter yang sedang login maupun balik ke DPJP utama kunjungan.
                 - Pasien tidak dapat dirujuk ke dokter tujuan yang sama lebih dari satu kali dalam satu kunjungan.
-                - Rujukan hanya dapat dibuat dalam batas waktu maksimal 48 jam sejak pasien terdaftar di rawat jalan.
-                - Pasien BPJS yang sudah menyelesaikan administrasi / pembayaran tidak dapat dibuatkan rujukan baru.
+                - Rujukan hanya dapat dibuat dalam batas waktu maksimal 48 jam sejak pasien terdaftar di rawat jalan dan tidak berlaku untuk kunjungan berstatus `Batal`.
+                - Pasien penjamin terkunci (default BPJS) yang sudah berstatus `Sudah Bayar` tidak dapat dibuatkan rujukan baru.
             security:
                 - BearerAuth: []
             parameters:
@@ -298,9 +299,11 @@ paths:
                 Membatalkan rujukan internal pasien yang telah dibuat sebelumnya.
 
                 ### Ketentuan & Aturan:
+                - Hanya DPJP utama atau dokter konsulen pada kunjungan terkait yang berhak membatalkan rujukan (`403 Forbidden` bagi dokter lain), dan dokter tidak dapat membatalkan rujukan yang ditujukan kepada dirinya sendiri.
+                - Rujukan tidak dapat dibatalkan (`403 Forbidden`) apabila dokter tujuan sudah menginputkan aktivitas klinis pada kunjungan tersebut (pemeriksaan SOAPIE, penilaian awal medis, atau resep obat).
                 - Rujukan yang dibatalkan harus sesuai dengan kunjungan pasien yang dipilih.
                 - Pembatalan rujukan hanya dapat dilakukan dalam batas waktu maksimal 48 jam sejak pasien terdaftar.
-                - Pasien BPJS yang sudah menyelesaikan administrasi / pembayaran tidak dapat dibatalkan rujukannya.
+                - Pasien penjamin terkunci (default BPJS) yang sudah berstatus `Sudah Bayar` tidak dapat dibatalkan rujukannya.
             security:
                 - BearerAuth: []
             parameters:

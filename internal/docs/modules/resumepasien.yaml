@@ -1517,29 +1517,71 @@ components:
                 diagnosa_utama:
                     type: string
                     example: "Infeksi Saluran Pernapasan Akut (ISPA)"
+                kode_diagnosa_utama:
+                    type: string
+                    maxLength: 10
+                    example: "J06.9"
                 diagnosa_sekunder:
                     type: string
                     example: "Faringitis Akut"
+                kode_diagnosa_sekunder:
+                    type: string
+                    maxLength: 10
+                    example: "J02.9"
                 diagnosa_sekunder2:
                     type: string
                     example: ""
+                kode_diagnosa_sekunder2:
+                    type: string
+                    maxLength: 10
+                    example: ""
                 diagnosa_sekunder3:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_diagnosa_sekunder3:
+                    type: string
+                    maxLength: 10
                     example: ""
                 diagnosa_sekunder4:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_diagnosa_sekunder4:
+                    type: string
+                    maxLength: 10
                     example: ""
                 prosedur_utama:
                     type: string
+                    maxLength: 80
                     example: "Nebulisasi Ventolin 1 respule"
+                kode_prosedur_utama:
+                    type: string
+                    maxLength: 8
+                    example: "93.94"
                 prosedur_sekunder:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_prosedur_sekunder:
+                    type: string
+                    maxLength: 8
                     example: ""
                 prosedur_sekunder2:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_prosedur_sekunder2:
+                    type: string
+                    maxLength: 8
                     example: ""
                 prosedur_sekunder3:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_prosedur_sekunder3:
+                    type: string
+                    maxLength: 8
                     example: ""
                 keadaan_pulang:
                     type: string
@@ -1560,7 +1602,6 @@ components:
                 - cara_keluar
                 - keadaan_pulang
                 - dilanjutkan
-                - waktu_kontrol
             properties:
                 no_rawat:
                     type: string
@@ -1595,30 +1636,75 @@ components:
                     example: "Aspilet 1x80mg, Clopidogrel 1x75mg, Atorvastatin 1x40mg"
                 diagnosa_utama:
                     type: string
+                    maxLength: 150
                     example: "Acute Anteroseptal Myocardial Infarction"
+                kd_diagnosa_utama:
+                    type: string
+                    maxLength: 10
+                    example: "I21.0"
                 diagnosa_sekunder:
                     type: string
+                    maxLength: 150
                     example: "Hypertensive Heart Disease"
+                kd_diagnosa_sekunder:
+                    type: string
+                    maxLength: 10
+                    example: "I11.9"
                 diagnosa_sekunder2:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_diagnosa_sekunder2:
+                    type: string
+                    maxLength: 10
                     example: ""
                 diagnosa_sekunder3:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_diagnosa_sekunder3:
+                    type: string
+                    maxLength: 10
                     example: ""
                 diagnosa_sekunder4:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_diagnosa_sekunder4:
+                    type: string
+                    maxLength: 10
                     example: ""
                 prosedur_utama:
                     type: string
+                    maxLength: 150
                     example: "Percutaneous Transluminal Coronary Angioplasty (PTCA)"
+                kd_prosedur_utama:
+                    type: string
+                    maxLength: 8
+                    example: "00.66"
                 prosedur_sekunder:
                     type: string
+                    maxLength: 150
                     example: "Coronary Arteriography"
+                kd_prosedur_sekunder:
+                    type: string
+                    maxLength: 8
+                    example: "88.56"
                 prosedur_sekunder2:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_prosedur_sekunder2:
+                    type: string
+                    maxLength: 8
                     example: ""
                 prosedur_sekunder3:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_prosedur_sekunder3:
+                    type: string
+                    maxLength: 8
                     example: ""
                 alergi:
                     type: string
@@ -1683,29 +1769,71 @@ components:
                 diagnosa_utama:
                     type: string
                     example: "Infeksi Saluran Pernapasan Akut (ISPA)"
+                kode_diagnosa_utama:
+                    type: string
+                    maxLength: 10
+                    example: "J06.9"
                 diagnosa_sekunder:
                     type: string
                     example: "Faringitis Akut"
+                kode_diagnosa_sekunder:
+                    type: string
+                    maxLength: 10
+                    example: "J02.9"
                 diagnosa_sekunder2:
                     type: string
                     example: ""
+                kode_diagnosa_sekunder2:
+                    type: string
+                    maxLength: 10
+                    example: ""
                 diagnosa_sekunder3:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_diagnosa_sekunder3:
+                    type: string
+                    maxLength: 10
                     example: ""
                 diagnosa_sekunder4:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_diagnosa_sekunder4:
+                    type: string
+                    maxLength: 10
                     example: ""
                 prosedur_utama:
                     type: string
+                    maxLength: 80
                     example: "Nebulisasi Ventolin 1 respule"
+                kode_prosedur_utama:
+                    type: string
+                    maxLength: 8
+                    example: "93.94"
                 prosedur_sekunder:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_prosedur_sekunder:
+                    type: string
+                    maxLength: 8
                     example: ""
                 prosedur_sekunder2:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_prosedur_sekunder2:
+                    type: string
+                    maxLength: 8
                     example: ""
                 prosedur_sekunder3:
                     type: string
+                    maxLength: 80
+                    example: ""
+                kode_prosedur_sekunder3:
+                    type: string
+                    maxLength: 8
                     example: ""
                 keadaan_pulang:
                     type: string
@@ -1725,7 +1853,6 @@ components:
                 - cara_keluar
                 - keadaan_pulang
                 - dilanjutkan
-                - waktu_kontrol
             properties:
                 diagnosa_awal:
                     type: string
@@ -1756,30 +1883,75 @@ components:
                     example: "Aspilet 1x80mg, Clopidogrel 1x75mg, Atorvastatin 1x40mg"
                 diagnosa_utama:
                     type: string
+                    maxLength: 150
                     example: "Acute Anteroseptal Myocardial Infarction (Resolving)"
+                kd_diagnosa_utama:
+                    type: string
+                    maxLength: 10
+                    example: "I21.0"
                 diagnosa_sekunder:
                     type: string
+                    maxLength: 150
                     example: "Hypertensive Heart Disease"
+                kd_diagnosa_sekunder:
+                    type: string
+                    maxLength: 10
+                    example: "I11.9"
                 diagnosa_sekunder2:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_diagnosa_sekunder2:
+                    type: string
+                    maxLength: 10
                     example: ""
                 diagnosa_sekunder3:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_diagnosa_sekunder3:
+                    type: string
+                    maxLength: 10
                     example: ""
                 diagnosa_sekunder4:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_diagnosa_sekunder4:
+                    type: string
+                    maxLength: 10
                     example: ""
                 prosedur_utama:
                     type: string
+                    maxLength: 150
                     example: "Percutaneous Transluminal Coronary Angioplasty (PTCA)"
+                kd_prosedur_utama:
+                    type: string
+                    maxLength: 8
+                    example: "00.66"
                 prosedur_sekunder:
                     type: string
+                    maxLength: 150
                     example: "Coronary Arteriography"
+                kd_prosedur_sekunder:
+                    type: string
+                    maxLength: 8
+                    example: "88.56"
                 prosedur_sekunder2:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_prosedur_sekunder2:
+                    type: string
+                    maxLength: 8
                     example: ""
                 prosedur_sekunder3:
                     type: string
+                    maxLength: 150
+                    example: ""
+                kd_prosedur_sekunder3:
+                    type: string
+                    maxLength: 8
                     example: ""
                 alergi:
                     type: string

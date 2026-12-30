@@ -2179,7 +2179,7 @@ components:
                     example: "cEHMe-_JrJhDixVUHb0x3VBd8JblVj6FJ8EHaKiZX05gOuGYm7SBxLka84U_"
                 id_template:
                     type: array
-                    description: Daftar identifier sub-template pengujian terenkripsi (opsional, pilih parameter spesifik)
+                    description: Daftar identifier sub-template pengujian terenkripsi (opsional; jika kosong/tidak dikirim, sistem otomatis mengisi seluruh sub-template aktif untuk `id_tindakan` terkait)
                     items:
                         type: string
                     example: ["j7Nx1...", "b3K9m..."]
@@ -2234,6 +2234,7 @@ components:
                     example: "g/dL"
                 nilai_rujukan:
                     type: string
+                    description: Nilai rujukan normal sesuai jenis kelamin dan usia pasien (LD/LA/PD/PA dengan fallback berjenjang)
                     example: "12-16"
                 status_bayar:
                     type: string
@@ -2531,7 +2532,7 @@ components:
                     example: "cEHMe-_JrJhDixVUHb0x3VBd8JblVj6FJ8EHaKiZX05gOuGYm7SBxLka84U_"
                 id_template:
                     type: array
-                    description: Daftar identifier sub-template pengujian MB terenkripsi (opsional)
+                    description: Daftar identifier sub-template pengujian MB terenkripsi (opsional; jika kosong/tidak dikirim, sistem otomatis mengisi seluruh sub-template aktif untuk `id_tindakan` terkait)
                     items:
                         type: string
                     example: ["j7Nx1..."]
@@ -2586,6 +2587,7 @@ components:
                     example: "-"
                 nilai_rujukan:
                     type: string
+                    description: Nilai rujukan normal sesuai jenis kelamin dan usia pasien (LD/LA/PD/PA dengan fallback berjenjang)
                     example: "Steril / Negatif"
                 status_bayar:
                     type: string
@@ -2773,6 +2775,7 @@ components:
                     $ref: "#/components/schemas/PetugasInfo"
                 detail_pk:
                     type: array
+                    description: Rincian parameter hasil pemeriksaan untuk kategori PK maupun MB (dari `detail_periksa_lab`)
                     items:
                         $ref: "#/components/schemas/ItemHasilLabPK"
                 detail_pa:

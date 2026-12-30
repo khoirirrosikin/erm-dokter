@@ -802,12 +802,14 @@ components:
                     example: "I63.9"
                 prioritas:
                     type: integer
-                    description: Urutan prioritas (opsional, jika tidak diisi akan otomatis auto-increment).
+                    minimum: 1
+                    maximum: 127
+                    description: Urutan prioritas (opsional, 1..127; jika tidak diisi akan otomatis auto-increment).
                     example: 1
                 status_penyakit:
                     type: string
                     enum: [Baru, Lama]
-                    description: Status penyakit (opsional, jika kosong dihitung otomatis berdasarkan riwayat kunjungan).
+                    description: Status penyakit (opsional, jika kosong dihitung otomatis dari riwayat kunjungan lampau lintas Ralan & Ranap).
                     example: "Baru"
 
         UpdateDiagnosaRequest:
@@ -815,7 +817,9 @@ components:
             properties:
                 prioritas:
                     type: integer
-                    description: Perubahan urutan prioritas diagnosa (opsional).
+                    minimum: 1
+                    maximum: 127
+                    description: Perubahan urutan prioritas diagnosa (opsional, 1..127).
                     example: 2
                 status_penyakit:
                     type: string
@@ -834,7 +838,9 @@ components:
                     example: "87.03"
                 prioritas:
                     type: integer
-                    description: Urutan prioritas (opsional, jika tidak diisi akan otomatis auto-increment).
+                    minimum: 1
+                    maximum: 127
+                    description: Urutan prioritas (opsional, 1..127; jika tidak diisi akan otomatis auto-increment).
                     example: 1
 
         UpdateProsedurRequest:
@@ -844,22 +850,29 @@ components:
             properties:
                 prioritas:
                     type: integer
-                    description: Perubahan urutan prioritas prosedur (wajib diisi).
+                    minimum: 1
+                    maximum: 127
+                    description: Perubahan urutan prioritas prosedur (wajib diisi, 1..127).
                     example: 2
 
         ReorderItemRequest:
             type: object
             required:
-                - kode
                 - prioritas
             properties:
+                id:
+                    type: string
+                    description: ID komposit item terenkripsi (wajib mengisi salah satu `id` atau `kode`).
+                    example: "cEHMe-_JrJhDixVUHb0x3VBd8JblVj6FJ8EHaKiZX05gOuGYm7SBxLka84U_"
                 kode:
                     type: string
-                    description: Kode ICD item yang diurutkan.
+                    description: Kode ICD item yang diurutkan (wajib mengisi salah satu `id` atau `kode`).
                     example: "I63.9"
                 prioritas:
                     type: integer
-                    description: Nilai urutan prioritas baru (harus >= 1).
+                    minimum: 1
+                    maximum: 127
+                    description: Nilai urutan prioritas baru (1..127, harus rapat 1..N tanpa loncatan atau duplikat).
                     example: 1
 
         ReorderRequest:
@@ -869,7 +882,8 @@ components:
             properties:
                 items:
                     type: array
-                    description: Daftar item beserta urutan prioritas barunya.
+                    maxItems: 127
+                    description: Daftar seluruh item pada kunjungan beserta urutan prioritas barunya (1..N, maksimal 127 item).
                     items:
                         $ref: "#/components/schemas/ReorderItemRequest"
 
@@ -878,13 +892,13 @@ components:
             properties:
                 diagnosa:
                     type: array
-                    description: Daftar kode ICD-10 (indeks ke-0 primer, selanjutnya sekunder). Opsional, jika kosong mengambil data tersimpan.
+                    description: Daftar kode ICD-10 (indeks ke-0 primer, selanjutnya sekunder). Opsional; jika kosong/tidak dikirim mengambil data tersimpan, namun elemen string kosong di dalam array akan ditolak (400).
                     items:
                         type: string
                     example: ["I50.9", "I10"]
                 prosedur:
                     type: array
-                    description: Daftar kode ICD-9-CM (indeks ke-0 primer, selanjutnya sekunder). Opsional, jika kosong mengambil data tersimpan.
+                    description: Daftar kode ICD-9-CM (indeks ke-0 primer, selanjutnya sekunder). Opsional; jika kosong/tidak dikirim mengambil data tersimpan, namun elemen string kosong di dalam array akan ditolak (400).
                     items:
                         type: string
                     example: ["88.72"]
