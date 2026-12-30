@@ -18,6 +18,7 @@ func providePenilaianMedis(
 	rawatInapSvc rawatinap.Service,
 ) *penilaianmedis.Handler {
 	repo := penilaianmedis.NewRepository(db)
-	svc := penilaianmedis.NewService(repo, rawatJalanSvc, rawatInapSvc, cfg.MaxEditRekamMedisJam, log)
+	svc := penilaianmedis.NewService(repo, rawatJalanSvc, rawatInapSvc, resolveMaxEditRanapJam(cfg), log)
+	svc.SetMaxEditRalanJam(resolveMaxEditRalanJam(cfg))
 	return penilaianmedis.NewHandler(svc, cfg.EncryptionKey)
 }

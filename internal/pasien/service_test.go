@@ -8,6 +8,7 @@ import (
 	"erm-dokter/internal/pasien"
 	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/shared"
+	"erm-dokter/internal/shared/apperror"
 )
 
 type mockRepository struct {
@@ -153,8 +154,25 @@ func TestService_RiwayatKunjunganPasien(t *testing.T) {
 		}
 	})
 
+	t.Run("Patient not found returns 404 NotFoundError", func(t *testing.T) {
+		mockRepo := &mockRepository{
+			cariByNoRMFn: func(ctx context.Context, noRM string) (*pasien.Pasien, error) {
+				return nil, nil
+			},
+		}
+		svc := pasien.NewService(mockRepo, log)
+		_, _, err := svc.RiwayatKunjunganPasien(context.Background(), "999999", pasien.FilterRiwayatKunjungan{Page: 1, Limit: 3})
+		var notFound *apperror.NotFoundError
+		if !errors.As(err, &notFound) {
+			t.Fatalf("expected *apperror.NotFoundError, got %T (%v)", err, err)
+		}
+	})
+
 	t.Run("Success returns list and pagination", func(t *testing.T) {
 		mockRepo := &mockRepository{
+			cariByNoRMFn: func(ctx context.Context, noRM string) (*pasien.Pasien, error) {
+				return &pasien.Pasien{NoRM: noRM, Nama: "Budi"}, nil
+			},
 			riwayatKunjunganPasienFn: func(ctx context.Context, noRM string, filter pasien.FilterRiwayatKunjungan) ([]pasien.RiwayatKunjungan, int, error) {
 				return []pasien.RiwayatKunjungan{
 					{
@@ -202,6 +220,9 @@ func TestService_RiwayatKunjunganPasien(t *testing.T) {
 	t.Run("Repository error propagated", func(t *testing.T) {
 		repoErr := errors.New("db error")
 		mockRepo := &mockRepository{
+			cariByNoRMFn: func(ctx context.Context, noRM string) (*pasien.Pasien, error) {
+				return &pasien.Pasien{NoRM: noRM, Nama: "Budi"}, nil
+			},
 			riwayatKunjunganPasienFn: func(ctx context.Context, noRM string, filter pasien.FilterRiwayatKunjungan) ([]pasien.RiwayatKunjungan, int, error) {
 				return nil, 0, repoErr
 			},

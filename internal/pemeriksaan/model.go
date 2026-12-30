@@ -3,9 +3,11 @@ package pemeriksaan
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
@@ -78,16 +80,28 @@ func (f *FilterDaftarPemeriksaan) Sanitize() {
 }
 
 func (f FilterDaftarPemeriksaan) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := int64(f.Page - 1)
+	l := int64(f.Limit)
+	if p > math.MaxInt64/l {
+		return math.MaxInt
+	}
+	offset := p * l
+	if offset > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(offset)
 }
 
-func (f *FilterDaftarPemeriksaan) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f *FilterDaftarPemeriksaan) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if f.Tanggal != "" {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -107,7 +121,7 @@ type DataPemeriksaan struct {
 	Keluhan             string    `json:"keluhan"`
 	Pemeriksaan         string    `json:"pemeriksaan"`
 	Alergi              string    `json:"alergi"`
-	LingkarPerut        string    `json:"lingkar_perut,omitempty"`
+	LingkarPerut        string    `json:"lingkar_perut"`
 	RencanaTindakLanjut string    `json:"rencana_tindak_lanjut"`
 	Penilaian           string    `json:"penilaian"`
 	Instruksi           string    `json:"instruksi"`
@@ -132,22 +146,22 @@ func (d *DataPemeriksaan) Sanitize() {
 	d.Keluhan = strings.TrimSpace(d.Keluhan)
 	d.Pemeriksaan = strings.TrimSpace(d.Pemeriksaan)
 	d.Alergi = strings.TrimSpace(d.Alergi)
-	d.LingkarPerut = strings.TrimSpace(d.LingkarPerut)
+	d.LingkarPerut = strings.ReplaceAll(strings.TrimSpace(d.LingkarPerut), ",", ".")
 	d.RencanaTindakLanjut = strings.TrimSpace(d.RencanaTindakLanjut)
 	d.Penilaian = strings.TrimSpace(d.Penilaian)
 	d.Instruksi = strings.TrimSpace(d.Instruksi)
 	d.Evaluasi = strings.TrimSpace(d.Evaluasi)
 }
 
-func (d *DataPemeriksaan) Validate(errs apperror.ValidationError) {
+func (d *DataPemeriksaan) Validate(errs map[string]string) {
 	d.ValidateForStatus(shared.StatusLanjutRawatJalan, errs)
 }
 
-func (d *DataPemeriksaan) ValidateForStatus(statusLanjut shared.StatusLanjut, errs apperror.ValidationError) {
+func (d *DataPemeriksaan) ValidateForStatus(statusLanjut shared.StatusLanjut, errs map[string]string) {
 	d.validateForStatus(statusLanjut, true, errs)
 }
 
-func (d *DataPemeriksaan) validateForStatus(statusLanjut shared.StatusLanjut, wajibWaktu bool, errs apperror.ValidationError) {
+func (d *DataPemeriksaan) validateForStatus(statusLanjut shared.StatusLanjut, wajibWaktu bool, errs map[string]string) {
 	batasMasaDepan := time.Now().Add(5 * time.Minute)
 	if wajibWaktu {
 		tgl, errTgl := time.Parse("2006-01-02", d.TanggalPemeriksaan)
@@ -214,37 +228,37 @@ func (d *DataPemeriksaan) validateForStatus(statusLanjut shared.StatusLanjut, wa
 
 	if d.Keluhan == "" {
 		errs["keluhan"] = "Keluhan wajib diisi (Subjective)"
-	} else if len(d.Keluhan) > 2000 {
+	} else if utf8.RuneCountInString(d.Keluhan) > 2000 {
 		errs["keluhan"] = "Keluhan maksimal 2000 karakter (Subjective)"
 	}
 
 	if d.Pemeriksaan == "" {
 		errs["pemeriksaan"] = "Pemeriksaan wajib diisi (Objective)"
-	} else if len(d.Pemeriksaan) > 2000 {
+	} else if utf8.RuneCountInString(d.Pemeriksaan) > 2000 {
 		errs["pemeriksaan"] = "Pemeriksaan maksimal 2000 karakter (Objective)"
 	}
 
 	if d.Penilaian == "" {
 		errs["penilaian"] = "Penilaian wajib diisi (Assessment)"
-	} else if len(d.Penilaian) > 2000 {
+	} else if utf8.RuneCountInString(d.Penilaian) > 2000 {
 		errs["penilaian"] = "Penilaian maksimal 2000 karakter (Assessment)"
 	}
 
 	if d.RencanaTindakLanjut == "" {
 		errs["rencana_tindak_lanjut"] = "Rencana tindak lanjut wajib diisi (Plan)"
-	} else if len(d.RencanaTindakLanjut) > 2000 {
+	} else if utf8.RuneCountInString(d.RencanaTindakLanjut) > 2000 {
 		errs["rencana_tindak_lanjut"] = "Rencana tindak lanjut maksimal 2000 karakter (Plan)"
 	}
 
 	if d.Instruksi == "" {
 		errs["instruksi"] = "Instruksi medis wajib diisi (Instruction)"
-	} else if len(d.Instruksi) > 2000 {
+	} else if utf8.RuneCountInString(d.Instruksi) > 2000 {
 		errs["instruksi"] = "Instruksi maksimal 2000 karakter (Instruction)"
 	}
 
 	if d.Evaluasi == "" {
 		errs["evaluasi"] = "Evaluasi wajib diisi (Evaluation)"
-	} else if len(d.Evaluasi) > 2000 {
+	} else if utf8.RuneCountInString(d.Evaluasi) > 2000 {
 		errs["evaluasi"] = "Evaluasi maksimal 2000 karakter (Evaluation)"
 	}
 
@@ -283,14 +297,16 @@ func (d *DataPemeriksaan) validateForStatus(statusLanjut shared.StatusLanjut, wa
 			errs["spo2"] = msg
 		}
 	}
-	if len(d.Gcs) > 10 {
+	if utf8.RuneCountInString(d.Gcs) > 10 {
 		errs["gcs"] = "GCS maksimal 10 karakter"
 	}
-	if len(d.Alergi) > 50 {
+	if utf8.RuneCountInString(d.Alergi) > 50 {
 		errs["alergi"] = "Alergi maksimal 50 karakter"
 	}
-	if len(d.LingkarPerut) > 5 {
-		errs["lingkar_perut"] = "Lingkar perut maksimal 5 karakter"
+	if d.LingkarPerut != "" {
+		if msg := validateLingkarPerut(d.LingkarPerut); msg != "" {
+			errs["lingkar_perut"] = msg
+		}
 	}
 }
 
@@ -316,12 +332,12 @@ func (r *SimpanPemeriksaanRequest) Sanitize() {
 	r.DataPemeriksaan.Sanitize()
 }
 
-func (r *SimpanPemeriksaanRequest) Validate() apperror.ValidationError {
+func (r *SimpanPemeriksaanRequest) Validate() *apperror.ValidationError {
 	return r.ValidateForStatus(shared.StatusLanjutRawatJalan)
 }
 
-func (r *SimpanPemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *SimpanPemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
@@ -330,7 +346,7 @@ func (r *SimpanPemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusL
 	r.DataPemeriksaan.validateForStatus(statusLanjut, true, errs)
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -343,17 +359,17 @@ func (r *UpdatePemeriksaanRequest) Sanitize() {
 	r.DataPemeriksaan.Sanitize()
 }
 
-func (r *UpdatePemeriksaanRequest) Validate() apperror.ValidationError {
+func (r *UpdatePemeriksaanRequest) Validate() *apperror.ValidationError {
 	return r.ValidateForStatus(shared.StatusLanjutRawatJalan)
 }
 
-func (r *UpdatePemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *UpdatePemeriksaanRequest) ValidateForStatus(statusLanjut shared.StatusLanjut) *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	r.DataPemeriksaan.validateForStatus(statusLanjut, false, errs)
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -363,7 +379,7 @@ func validateSuhuTubuh(suhuStr string) string {
 		return "Suhu tubuh maksimal 5 karakter (36.5)"
 	}
 	suhu, err := strconv.ParseFloat(suhuStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(suhu) || math.IsInf(suhu, 0) {
 		return "Suhu tubuh harus berupa angka (36.5)"
 	}
 	if suhu < 25.0 || suhu > 45.0 {
@@ -432,7 +448,7 @@ func validateTinggiBadan(tbStr string) string {
 		return "Tinggi badan maksimal 5 karakter"
 	}
 	tb, err := strconv.ParseFloat(tbStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(tb) || math.IsInf(tb, 0) {
 		return "Tinggi badan harus berupa angka (170)"
 	}
 	if tb < 20.0 || tb > 250.0 {
@@ -446,11 +462,27 @@ func validateBeratBadan(bbStr string) string {
 		return "Berat badan maksimal 5 karakter"
 	}
 	bb, err := strconv.ParseFloat(bbStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(bb) || math.IsInf(bb, 0) {
 		return "Berat badan harus berupa angka (65)"
 	}
 	if bb < 0.5 || bb > 500.0 {
 		return "Berat badan harus berada dalam rentang 0.5 - 500 kg"
+	}
+	return ""
+}
+
+const MaxLingkarPerutCM = 500.0
+
+func validateLingkarPerut(lpStr string) string {
+	if utf8.RuneCountInString(lpStr) > 5 {
+		return "Lingkar perut maksimal 5 karakter"
+	}
+	lp, err := strconv.ParseFloat(lpStr, 64)
+	if err != nil || math.IsNaN(lp) || math.IsInf(lp, 0) {
+		return "Lingkar perut harus berupa angka positif (80)"
+	}
+	if lp <= 0 || lp > MaxLingkarPerutCM {
+		return "Lingkar perut harus berada dalam rentang lebih dari 0 hingga 500 cm"
 	}
 	return ""
 }

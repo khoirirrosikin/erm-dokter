@@ -136,5 +136,102 @@ func TestPasienRepository_CoalesceAndCastLamaInap(t *testing.T) {
 	if !foundCastLama {
 		t.Error("expected CAST(ROUND(COALESCE(ki.lama, 0)) AS SIGNED) AS lama_inap in kamar_inap query")
 	}
+	if riwayat[0].RujukanInternal == nil {
+		t.Error("expected initialized non-nil empty slice for RujukanInternal")
+	}
+
+	var foundCountInnerJoin, foundCoalesceStts bool
+	for _, q := range drv.queries {
+		if strings.Contains(q, "SELECT COUNT(rp.no_rawat)") {
+			if strings.Contains(q, "INNER JOIN pasien p ON rp.no_rkm_medis = p.no_rkm_medis") {
+				foundCountInnerJoin = true
+			}
+			if strings.Contains(q, "COALESCE(rp.stts, '') <> 'Batal'") {
+				foundCoalesceStts = true
+			}
+		}
+	}
+	if !foundCountInnerJoin {
+		t.Error("expected countRiwayat to include INNER JOIN pasien p")
+	}
+	if !foundCoalesceStts {
+		t.Error("expected COALESCE(rp.stts, '') <> 'Batal' in countRiwayat")
+	}
+}
+
+func TestPasienRepository_CariByNIKAndLeftJoinRujukan(t *testing.T) {
+	drv := &stubPasienDriver{
+		handler: func(query string) (driver.Rows, error) {
+			switch {
+			case strings.Contains(query, "WHERE no_ktp = ?"):
+				return &stubPasienRows{
+					cols: []string{"no_rkm_medis", "nm_pasien", "no_ktp", "no_peserta", "jk", "tgl_lahir", "tmp_lahir", "alamat", "no_tlp"},
+					data: [][]driver.Value{{"000999", "BUDI", "3501234567890001", "", "L", "1990-01-01", "", "", ""}},
+				}, nil
+			case strings.Contains(query, "SELECT COUNT(rp.no_rawat)"):
+				return &stubPasienRows{
+					cols: []string{"total"},
+					data: [][]driver.Value{{int64(1)}},
+				}, nil
+			case strings.Contains(query, "FROM rujukan_internal_poli rip"):
+				return &stubPasienRows{
+					cols: []string{"no_rawat", "kd_poli", "nama_poli", "kd_dokter", "nama_dokter"},
+					data: [][]driver.Value{{"2026/06/01/000002", "POL1", "", "DR99", ""}},
+				}, nil
+			default:
+				return &stubPasienRows{
+					cols: []string{
+						"no_rawat", "no_registrasi", "tanggal_registrasi", "jam_registrasi",
+						"no_rkm_medis", "nama_pasien", "status_lanjut", "status_bayar",
+						"kode_penjamin", "nama_penjamin", "kode_dokter", "nama_dokter",
+						"kode_poli", "nama_poli", "status_periksa", "dpjp",
+					},
+					data: [][]driver.Value{{
+						"2026/06/01/000002", "002", "2026-06-01", "08:30:00",
+						"000999", "BUDI", "Ralan", "Belum Bayar",
+						"UMU", "Umum", "DK001", "dr. Andi",
+						"U001", "Poli Umum", "Belum", "",
+					}},
+				}, nil
+			}
+		},
+	}
+
+	name := fmt.Sprintf("pasien_stub_%d", pasienDriverSeq.Add(1))
+	sql.Register(name, drv)
+	db, err := sql.Open(name, "")
+	if err != nil {
+		t.Fatalf("failed to open stub db: %v", err)
+	}
+	defer db.Close()
+
+	repo := NewRepository(db)
+	p, err := repo.CariByNIK(context.Background(), "3501234567890001")
+	if err != nil || p == nil || p.NoRM != "000999" {
+		t.Fatalf("CariByNIK failed: p=%+v err=%v", p, err)
+	}
+
+	riwayat, total, err := repo.RiwayatKunjunganPasien(context.Background(), "000999", FilterRiwayatKunjungan{Page: 1, Limit: 3})
+	if err != nil || total != 1 || len(riwayat) != 1 || len(riwayat[0].RujukanInternal) != 1 {
+		t.Fatalf("RiwayatKunjunganPasien Ralan failed: total=%d len=%d err=%v", total, len(riwayat), err)
+	}
+
+	var sawOrderByNIK, sawLeftJoinRujukan bool
+	for _, q := range drv.queries {
+		if strings.Contains(q, "WHERE no_ktp = ? ORDER BY no_rkm_medis DESC LIMIT 1") {
+			sawOrderByNIK = true
+		}
+		if strings.Contains(q, "FROM rujukan_internal_poli rip") &&
+			strings.Contains(q, "LEFT JOIN poliklinik p ON rip.kd_poli = p.kd_poli") &&
+			strings.Contains(q, "LEFT JOIN dokter d ON rip.kd_dokter = d.kd_dokter") {
+			sawLeftJoinRujukan = true
+		}
+	}
+	if !sawOrderByNIK {
+		t.Error("expected ORDER BY no_rkm_medis DESC in CariByNIK")
+	}
+	if !sawLeftJoinRujukan {
+		t.Error("expected LEFT JOIN poliklinik and dokter in getRiwayatRujukanInternalByNoRawats")
+	}
 }
 

@@ -141,11 +141,11 @@ func TestSimpanPermintaanRadiologi_RetryDeadlockAndDuplicate_CleanRollbackAndStm
 				if attempt == 2 {
 					return []string{"noorder"}, nil, nil
 				}
-				return []string{"noorder"}, [][]driver.Value{{"RAD202611120001"}}, nil
+				return []string{"noorder"}, [][]driver.Value{{"PR202611120001"}}, nil
 			},
 			execFn: func(attempt int, query string, args []driver.NamedValue) error {
 				if attempt == 2 {
-					return &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry 'RAD202611120001' for key 'PRIMARY'"}
+					return &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry 'PR202611120001' for key 'PRIMARY'"}
 				}
 				return nil
 			},
@@ -176,8 +176,8 @@ func TestSimpanPermintaanRadiologi_RetryDeadlockAndDuplicate_CleanRollbackAndStm
 		if err != nil {
 			t.Fatalf("expected success on attempt 4, got error: %v", err)
 		}
-		if orderNo != "RAD202611120002" {
-			t.Fatalf("expected RAD202611120002, got %q", orderNo)
+		if orderNo != "PR202611120002" {
+			t.Fatalf("expected PR202611120002, got %q", orderNo)
 		}
 		if got := drv.attempt.Load(); got != 4 {
 			t.Fatalf("expected 4 attempts, got %d", got)
@@ -368,6 +368,68 @@ func TestRepository_DateFormatCoalesceGuards(t *testing.T) {
 	}
 	if !checkedHasilList || !checkedHasilDetail || !checkedPermintaanList {
 		t.Fatalf("expected all 3 queries checked, got hasilList=%v hasilDetail=%v permintaanList=%v", checkedHasilList, checkedHasilDetail, checkedPermintaanList)
+	}
+}
+
+func TestRepository_SingleDateFilterAndNonNilEmptyPages(t *testing.T) {
+	ctx := context.Background()
+	var capturedCountSQL string
+	var capturedCountArgs []driver.NamedValue
+
+	drv := &txTrackerDriver{
+		queryFn: func(_ int, query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			if strings.Contains(query, "COUNT(") {
+				capturedCountSQL = query
+				capturedCountArgs = append([]driver.NamedValue(nil), args...)
+				return []string{"total"}, [][]driver.Value{{int64(3)}}, nil
+			}
+			if strings.Contains(query, "FROM permintaan_radiologi") {
+				return []string{
+					"no_permintaan", "no_rawat", "tanggal_permintaan", "jam_permintaan",
+					"tanggal_sampel", "jam_sampel", "tanggal_hasil", "jam_hasil",
+					"kd_dokter_perujuk", "nm_dokter_perujuk", "status", "informasi_tambahan", "diagnosa_klinis",
+				}, nil, nil
+			}
+			return []string{
+				"no_rawat", "kode_tindakan", "nama_tindakan", "status",
+				"tanggal_periksa", "jam_periksa", "kd_dokter_perujuk", "nm_dokter_perujuk",
+				"kd_dokter_radiologi", "nm_dokter_radiologi", "nip_petugas", "nama_petugas", "hasil",
+			}, nil, nil
+		},
+	}
+
+	db := sql.OpenDB(drv)
+	defer db.Close()
+	repo := NewRepository(db)
+
+	permList, permTotal, err := repo.DaftarPermintaanRadiologiPasien(ctx, "000123", shared.StatusLanjutRawatJalan, FilterRiwayatPermintaanRadiologi{
+		Tanggal: "2026-09-04",
+		Page:    5,
+		Limit:   10,
+	})
+	if err != nil {
+		t.Fatalf("DaftarPermintaanRadiologiPasien failed: %v", err)
+	}
+	if !strings.Contains(capturedCountSQL, "pr.tgl_permintaan BETWEEN ? AND ?") {
+		t.Fatalf("expected single-date BETWEEN filter in SQL, got: %s", capturedCountSQL)
+	}
+	if len(capturedCountArgs) != 3 || capturedCountArgs[1].Value != "2026-09-04" || capturedCountArgs[2].Value != "2026-09-04" {
+		t.Fatalf("expected single-date args ('000123','2026-09-04','2026-09-04'), got: %+v", capturedCountArgs)
+	}
+	if permTotal != 3 || permList == nil || len(permList) != 0 {
+		t.Fatalf("expected non-nil empty slice with total=3 on out-of-range page, got nil=%v len=%d total=%d", permList == nil, len(permList), permTotal)
+	}
+
+	hasilList, hasilTotal, err := repo.DaftarHasilRadiologiPasien(ctx, "000123", shared.StatusLanjutRawatJalan, FilterRiwayatRadiologi{
+		Tanggal: "2026-09-04",
+		Page:    5,
+		Limit:   10,
+	})
+	if err != nil {
+		t.Fatalf("DaftarHasilRadiologiPasien failed: %v", err)
+	}
+	if hasilTotal != 3 || hasilList == nil || len(hasilList) != 0 {
+		t.Fatalf("expected non-nil empty hasil slice with total=3 on out-of-range page, got nil=%v len=%d total=%d", hasilList == nil, len(hasilList), hasilTotal)
 	}
 }
 

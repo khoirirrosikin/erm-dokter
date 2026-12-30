@@ -95,8 +95,9 @@ func (c *trackerConn) recordExec(ctx context.Context, query string, args []any) 
 		return
 	}
 	entry := trackerEntry{
-		sqle:  sqle,
-		usere: GetUserFromContext(ctx),
+		tanggal: nowWIB(),
+		sqle:    sqle,
+		usere:   GetUserFromContext(ctx),
 	}
 	if c.inTx {
 		c.txEntries = append(c.txEntries, entry)

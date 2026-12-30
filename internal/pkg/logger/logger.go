@@ -10,11 +10,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Logger struct {
 	handler slog.Handler
+	mu      sync.Mutex
+	file    *os.File
 }
 
 func New() *Logger {
@@ -26,6 +29,7 @@ func New() *Logger {
 	}
 
 	var w io.Writer = os.Stdout
+	var logFile *os.File
 
 	if !isRunningInTest() {
 		logFilePath := os.Getenv("LOG_FILE_PATH")
@@ -39,13 +43,30 @@ func New() *Logger {
 			}
 			if err := os.MkdirAll(filepath.Dir(logFilePath), 0755); err == nil {
 				if file, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+					logFile = file
 					w = io.MultiWriter(os.Stdout, file)
 				}
 			}
 		}
 	}
 
-	return NewWithOptions(w, format, parseLogLevel(levelStr), appName)
+	l := NewWithOptions(w, format, parseLogLevel(levelStr), appName)
+	l.file = logFile
+	return l
+}
+
+func (l *Logger) Close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	f := l.file
+	l.file = nil
+	l.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f.Close()
 }
 
 func NewWithOptions(w io.Writer, format string, level slog.Level, appName string) *Logger {

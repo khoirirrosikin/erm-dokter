@@ -206,3 +206,35 @@ func TestRepositoryRanap_ZeroDateTimeKontrolNormalizedOnMeninggal(t *testing.T) 
 	}
 }
 
+func TestRepositoryRalan_RiwayatEmptyReturnsNonNilSlice(t *testing.T) {
+	db := newStubResumeDB(t, func(_ string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		return []string{
+			"no_rawat", "kd_dokter", "nama_dokter", "keluhan_utama", "jalannya_penyakit",
+			"pemeriksaan_penunjang", "hasil_laborat", "diagnosa_utama", "kd_diagnosa_utama",
+			"diagnosa_sekunder", "kd_diagnosa_sekunder", "diagnosa_sekunder2", "kd_diagnosa_sekunder2",
+			"diagnosa_sekunder3", "kd_diagnosa_sekunder3", "diagnosa_sekunder4", "kd_diagnosa_sekunder4",
+			"prosedur_utama", "kd_prosedur_utama", "prosedur_sekunder", "kd_prosedur_sekunder",
+			"prosedur_sekunder2", "kd_prosedur_sekunder2", "prosedur_sekunder3", "kd_prosedur_sekunder3",
+			"kondisi_pulang", "obat_pulang",
+		}, nil, nil
+	})
+
+	repo := NewRepository(db)
+	list, err := repo.RiwayatResumePasienRalanByNoRM(context.Background(), "000123")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if list == nil || len(list) != 0 {
+		t.Fatalf("expected non-nil empty slice, got nil=%v len=%d", list == nil, len(list))
+	}
+}
+
+func TestRepositoryRalan_UsesLeftJoinDokter(t *testing.T) {
+	if !strings.Contains(selectResumePasienRalan, "LEFT JOIN dokter") {
+		t.Errorf("expected selectResumePasienRalan to use LEFT JOIN dokter")
+	}
+	if strings.Contains(selectResumePasienRalan, "INNER JOIN dokter") {
+		t.Errorf("expected selectResumePasienRalan not to use INNER JOIN dokter")
+	}
+}
+

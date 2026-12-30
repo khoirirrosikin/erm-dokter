@@ -102,7 +102,7 @@ func (h *Handler) DaftarPasienRawatInap(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) DetailPasienRawatInap(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
 		apperror.HandleError(w, apperror.NewBusinessError("ID rawat inap wajib diisi"))
 		return
@@ -140,10 +140,7 @@ func (h *Handler) DetailPasienRawatInap(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	idComposite := fmt.Sprintf("%s~%s~%s", item.NoRawat, item.TanggalMasuk, item.JamMasuk)
-	if encryptedId, err := crypto.Encrypt(idComposite, h.encryptionKey); err == nil {
-		item.Id = encryptedId
-	}
+	item.Id = id
 	if encryptedIdKunjungan, err := crypto.Encrypt(item.NoRawat, h.encryptionKey); err == nil {
 		item.IdKunjungan = encryptedIdKunjungan
 	}

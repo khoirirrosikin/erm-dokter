@@ -70,7 +70,7 @@ func (r *repository) CariByNoRM(ctx context.Context, noRM string) (*Pasien, erro
 }
 
 func (r *repository) CariByNIK(ctx context.Context, nik string) (*Pasien, error) {
-	query := selectPasien + " WHERE no_ktp = ? LIMIT 1"
+	query := selectPasien + " WHERE no_ktp = ? ORDER BY no_rkm_medis DESC LIMIT 1"
 	row := r.db.QueryRowContext(ctx, query, nik)
 
 	var p Pasien
@@ -184,7 +184,7 @@ const fromAndJoinRiwayat = `
 func (r *repository) buildRiwayatConditions(noRM string, filter FilterRiwayatKunjungan) ([]string, []any) {
 	conditions := []string{
 		"rp.no_rkm_medis = ?",
-		"rp.stts <> 'Batal'",
+		"COALESCE(rp.stts, '') <> 'Batal'",
 	}
 	args := []any{noRM}
 
@@ -203,6 +203,7 @@ func (r *repository) countRiwayat(ctx context.Context, whereClause string, args 
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(rp.no_rawat)
 		FROM reg_periksa rp
+		INNER JOIN pasien p ON rp.no_rkm_medis = p.no_rkm_medis
 		%s
 	`, whereClause)
 
@@ -278,6 +279,7 @@ func (r *repository) RiwayatKunjunganPasien(ctx context.Context, noRM string, fi
 		if err != nil {
 			return nil, 0, fmt.Errorf("gagal scan riwayat kunjungan: %w", err)
 		}
+		item.RujukanInternal = make([]RiwayatRujukanInternal, 0)
 
 		if dpjpStr != "" {
 			parts := strings.Split(dpjpStr, ";;;")
@@ -368,11 +370,11 @@ func (r *repository) getRiwayatRujukanInternalByNoRawats(ctx context.Context, no
 			rip.no_rawat,
 			COALESCE(rip.kd_poli, '') AS kd_poli,
 			COALESCE(p.nm_poli, '') AS nama_poli,
-			rip.kd_dokter,
+			COALESCE(rip.kd_dokter, '') AS kd_dokter,
 			COALESCE(d.nm_dokter, '') AS nama_dokter
 		FROM rujukan_internal_poli rip
-		INNER JOIN poliklinik p ON rip.kd_poli = p.kd_poli
-		INNER JOIN dokter d ON rip.kd_dokter = d.kd_dokter
+		LEFT JOIN poliklinik p ON rip.kd_poli = p.kd_poli
+		LEFT JOIN dokter d ON rip.kd_dokter = d.kd_dokter
 		WHERE rip.no_rawat IN (%s)
 		ORDER BY p.nm_poli ASC, d.nm_dokter ASC
 	`, strings.Join(placeholders, ", "))

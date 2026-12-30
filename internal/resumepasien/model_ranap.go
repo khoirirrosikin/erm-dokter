@@ -3,16 +3,17 @@ package resumepasien
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared/apperror"
 )
 
 type InfoKamarInap struct {
-	TanggalMasuk  string `json:"tanggal_masuk,omitempty"`
-	JamMasuk      string `json:"jam_masuk,omitempty"`
-	TanggalKeluar string `json:"tanggal_keluar,omitempty"`
-	JamKeluar     string `json:"jam_keluar,omitempty"`
-	Kamar         string `json:"kamar,omitempty"`
+	TanggalMasuk  string `json:"tanggal_masuk"`
+	JamMasuk      string `json:"jam_masuk"`
+	TanggalKeluar string `json:"tanggal_keluar"`
+	JamKeluar     string `json:"jam_keluar"`
+	Kamar         string `json:"kamar"`
 }
 
 type DataResumePasienRanap struct {
@@ -26,23 +27,23 @@ type DataResumePasienRanap struct {
 	TindakanAtauOperasi          string        `json:"tindakan_atau_operasi"`
 	ObatSelamaPerawatan          string        `json:"obat_selama_perawatan"`
 	DiagnosaUtama                string        `json:"diagnosa_utama"`
-	KdDiagnosaUtama              string        `json:"kd_diagnosa_utama,omitempty"`
+	KdDiagnosaUtama              string        `json:"kd_diagnosa_utama"`
 	DiagnosaSekunder             string        `json:"diagnosa_sekunder"`
-	KdDiagnosaSekunder           string        `json:"kd_diagnosa_sekunder,omitempty"`
+	KdDiagnosaSekunder           string        `json:"kd_diagnosa_sekunder"`
 	DiagnosaSekunder2            string        `json:"diagnosa_sekunder2"`
-	KdDiagnosaSekunder2          string        `json:"kd_diagnosa_sekunder2,omitempty"`
+	KdDiagnosaSekunder2          string        `json:"kd_diagnosa_sekunder2"`
 	DiagnosaSekunder3            string        `json:"diagnosa_sekunder3"`
-	KdDiagnosaSekunder3          string        `json:"kd_diagnosa_sekunder3,omitempty"`
+	KdDiagnosaSekunder3          string        `json:"kd_diagnosa_sekunder3"`
 	DiagnosaSekunder4            string        `json:"diagnosa_sekunder4"`
-	KdDiagnosaSekunder4          string        `json:"kd_diagnosa_sekunder4,omitempty"`
+	KdDiagnosaSekunder4          string        `json:"kd_diagnosa_sekunder4"`
 	ProsedurUtama                string        `json:"prosedur_utama"`
-	KdProsedurUtama              string        `json:"kd_prosedur_utama,omitempty"`
+	KdProsedurUtama              string        `json:"kd_prosedur_utama"`
 	ProsedurSekunder             string        `json:"prosedur_sekunder"`
-	KdProsedurSekunder           string        `json:"kd_prosedur_sekunder,omitempty"`
+	KdProsedurSekunder           string        `json:"kd_prosedur_sekunder"`
 	ProsedurSekunder2            string        `json:"prosedur_sekunder2"`
-	KdProsedurSekunder2          string        `json:"kd_prosedur_sekunder2,omitempty"`
+	KdProsedurSekunder2          string        `json:"kd_prosedur_sekunder2"`
 	ProsedurSekunder3            string        `json:"prosedur_sekunder3"`
-	KdProsedurSekunder3          string        `json:"kd_prosedur_sekunder3,omitempty"`
+	KdProsedurSekunder3          string        `json:"kd_prosedur_sekunder3"`
 	Alergi                       string        `json:"alergi"`
 	Diet                         string        `json:"diet"`
 	HasilLaboratoriumPending     string        `json:"hasil_laboratorium_pending"`
@@ -112,16 +113,16 @@ func (d *DataResumePasienRanap) Sanitize() {
 	d.ObatPulang = strings.TrimSpace(d.ObatPulang)
 }
 
-func (d *DataResumePasienRanap) Validate(errs apperror.ValidationError) {
+func (d *DataResumePasienRanap) Validate(errs map[string]string) {
 	if d.DiagnosaAwal == "" {
 		errs["diagnosa_awal"] = "Diagnosa awal masuk wajib diisi"
-	} else if len(d.DiagnosaAwal) > 500 {
+	} else if utf8.RuneCountInString(d.DiagnosaAwal) > 500 {
 		errs["diagnosa_awal"] = "Diagnosa awal masuk maksimal 500 karakter"
 	}
 
 	if d.AlasanRawat == "" {
 		errs["alasan_rawat"] = "Alasan masuk dirawat wajib diisi"
-	} else if len(d.AlasanRawat) > 100 {
+	} else if utf8.RuneCountInString(d.AlasanRawat) > 100 {
 		errs["alasan_rawat"] = "Alasan masuk dirawat maksimal 100 karakter"
 	}
 
@@ -131,64 +132,64 @@ func (d *DataResumePasienRanap) Validate(errs apperror.ValidationError) {
 
 	if d.DiagnosaUtama == "" {
 		errs["diagnosa_utama"] = "Diagnosa utama wajib diisi"
-	} else if len(d.DiagnosaUtama) > 150 {
+	} else if utf8.RuneCountInString(d.DiagnosaUtama) > 150 {
 		errs["diagnosa_utama"] = "Diagnosa utama maksimal 150 karakter"
 	}
 
-	if len(d.KdDiagnosaUtama) > 10 {
+	if utf8.RuneCountInString(d.KdDiagnosaUtama) > 10 {
 		errs["kd_diagnosa_utama"] = "Kode diagnosa utama maksimal 10 karakter"
 	}
-	if len(d.DiagnosaSekunder) > 150 {
+	if utf8.RuneCountInString(d.DiagnosaSekunder) > 150 {
 		errs["diagnosa_sekunder"] = "Diagnosa sekunder 1 maksimal 150 karakter"
 	}
-	if len(d.KdDiagnosaSekunder) > 10 {
+	if utf8.RuneCountInString(d.KdDiagnosaSekunder) > 10 {
 		errs["kd_diagnosa_sekunder"] = "Kode diagnosa sekunder 1 maksimal 10 karakter"
 	}
-	if len(d.DiagnosaSekunder2) > 150 {
+	if utf8.RuneCountInString(d.DiagnosaSekunder2) > 150 {
 		errs["diagnosa_sekunder2"] = "Diagnosa sekunder 2 maksimal 150 karakter"
 	}
-	if len(d.KdDiagnosaSekunder2) > 10 {
+	if utf8.RuneCountInString(d.KdDiagnosaSekunder2) > 10 {
 		errs["kd_diagnosa_sekunder2"] = "Kode diagnosa sekunder 2 maksimal 10 karakter"
 	}
-	if len(d.DiagnosaSekunder3) > 150 {
+	if utf8.RuneCountInString(d.DiagnosaSekunder3) > 150 {
 		errs["diagnosa_sekunder3"] = "Diagnosa sekunder 3 maksimal 150 karakter"
 	}
-	if len(d.KdDiagnosaSekunder3) > 10 {
+	if utf8.RuneCountInString(d.KdDiagnosaSekunder3) > 10 {
 		errs["kd_diagnosa_sekunder3"] = "Kode diagnosa sekunder 3 maksimal 10 karakter"
 	}
-	if len(d.DiagnosaSekunder4) > 150 {
+	if utf8.RuneCountInString(d.DiagnosaSekunder4) > 150 {
 		errs["diagnosa_sekunder4"] = "Diagnosa sekunder 4 maksimal 150 karakter"
 	}
-	if len(d.KdDiagnosaSekunder4) > 10 {
+	if utf8.RuneCountInString(d.KdDiagnosaSekunder4) > 10 {
 		errs["kd_diagnosa_sekunder4"] = "Kode diagnosa sekunder 4 maksimal 10 karakter"
 	}
 
-	if len(d.ProsedurUtama) > 150 {
+	if utf8.RuneCountInString(d.ProsedurUtama) > 150 {
 		errs["prosedur_utama"] = "Prosedur utama maksimal 150 karakter"
 	}
-	if len(d.KdProsedurUtama) > 8 {
+	if utf8.RuneCountInString(d.KdProsedurUtama) > 8 {
 		errs["kd_prosedur_utama"] = "Kode prosedur utama maksimal 8 karakter"
 	}
-	if len(d.ProsedurSekunder) > 150 {
+	if utf8.RuneCountInString(d.ProsedurSekunder) > 150 {
 		errs["prosedur_sekunder"] = "Prosedur sekunder 1 maksimal 150 karakter"
 	}
-	if len(d.KdProsedurSekunder) > 8 {
+	if utf8.RuneCountInString(d.KdProsedurSekunder) > 8 {
 		errs["kd_prosedur_sekunder"] = "Kode prosedur sekunder 1 maksimal 8 karakter"
 	}
-	if len(d.ProsedurSekunder2) > 150 {
+	if utf8.RuneCountInString(d.ProsedurSekunder2) > 150 {
 		errs["prosedur_sekunder2"] = "Prosedur sekunder 2 maksimal 150 karakter"
 	}
-	if len(d.KdProsedurSekunder2) > 8 {
+	if utf8.RuneCountInString(d.KdProsedurSekunder2) > 8 {
 		errs["kd_prosedur_sekunder2"] = "Kode prosedur sekunder 2 maksimal 8 karakter"
 	}
-	if len(d.ProsedurSekunder3) > 150 {
+	if utf8.RuneCountInString(d.ProsedurSekunder3) > 150 {
 		errs["prosedur_sekunder3"] = "Prosedur sekunder 3 maksimal 150 karakter"
 	}
-	if len(d.KdProsedurSekunder3) > 8 {
+	if utf8.RuneCountInString(d.KdProsedurSekunder3) > 8 {
 		errs["kd_prosedur_sekunder3"] = "Kode prosedur sekunder 3 maksimal 8 karakter"
 	}
 
-	if len(d.Alergi) > 100 {
+	if utf8.RuneCountInString(d.Alergi) > 100 {
 		errs["alergi"] = "Alergi maksimal 100 karakter"
 	}
 
@@ -197,7 +198,7 @@ func (d *DataResumePasienRanap) Validate(errs apperror.ValidationError) {
 	} else if !d.CaraKeluar.IsValid() {
 		errs["cara_keluar"] = "Cara keluar tidak valid"
 	}
-	if len(d.KeteranganKeluar) > 50 {
+	if utf8.RuneCountInString(d.KeteranganKeluar) > 50 {
 		errs["keterangan_keluar"] = "Keterangan cara keluar maksimal 50 karakter"
 	}
 
@@ -206,7 +207,7 @@ func (d *DataResumePasienRanap) Validate(errs apperror.ValidationError) {
 	} else if !d.KeadaanPulang.IsValidRanap() {
 		errs["keadaan_pulang"] = "Keadaan pulang tidak valid"
 	}
-	if len(d.KeteranganKeadaanPulang) > 50 {
+	if utf8.RuneCountInString(d.KeteranganKeadaanPulang) > 50 {
 		errs["keterangan_keadaan_pulang"] = "Keterangan keadaan pulang maksimal 50 karakter"
 	}
 
@@ -215,14 +216,8 @@ func (d *DataResumePasienRanap) Validate(errs apperror.ValidationError) {
 	} else if !d.Dilanjutkan.IsValid() {
 		errs["dilanjutkan"] = "Status dilanjutkan tidak valid"
 	}
-	if len(d.KeteranganDilanjutkan) > 50 {
+	if utf8.RuneCountInString(d.KeteranganDilanjutkan) > 50 {
 		errs["keterangan_dilanjutkan"] = "Keterangan status dilanjutkan maksimal 50 karakter"
-	}
-
-	if d.KeadaanPulang != KeadaanPulangMeninggal && d.KeadaanPulang != KeadaanPulangRujuk {
-		if d.WaktuKontrol == "" || d.WaktuKontrol == "0000-00-00 00:00:00" {
-			errs["waktu_kontrol"] = "Waktu kontrol wajib diisi"
-		}
 	}
 
 	if d.WaktuKontrol != "" && d.WaktuKontrol != "0000-00-00 00:00:00" {
@@ -254,14 +249,14 @@ func (req *SimpanResumePasienRanapRequest) Sanitize() {
 	req.DataResumePasienRanap.Sanitize()
 }
 
-func (req *SimpanResumePasienRanapRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req *SimpanResumePasienRanapRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if req.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
 	}
 	req.DataResumePasienRanap.Validate(errs)
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -274,11 +269,11 @@ func (req *UpdateResumePasienRanapRequest) Sanitize() {
 	req.DataResumePasienRanap.Sanitize()
 }
 
-func (req *UpdateResumePasienRanapRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req *UpdateResumePasienRanapRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	req.DataResumePasienRanap.Validate(errs)
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

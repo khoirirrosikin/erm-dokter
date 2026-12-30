@@ -60,7 +60,7 @@ const selectPenilaianMedisRanapKandungan = `
 		COALESCE(pmrnk.tata, '') AS tata,
 		COALESCE(pmrnk.edukasi, '') AS edukasi
 	FROM penilaian_medis_ranap_kandungan pmrnk
-	INNER JOIN dokter d ON d.kd_dokter = pmrnk.kd_dokter
+	LEFT JOIN dokter d ON d.kd_dokter = pmrnk.kd_dokter
 `
 
 func scanPenilaianMedisRanapKandungan(scanner interface{ Scan(dest ...any) error }) (*PenilaianMedisRanapKandungan, error) {

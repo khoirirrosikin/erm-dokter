@@ -1,7 +1,6 @@
 package eklaim
 
 import (
-	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -120,8 +119,12 @@ func Decrypt(b64Str string, keyHex string) ([]byte, error) {
 
 func pkcs7Pad(data []byte, blockSize int) []byte {
 	padding := blockSize - (len(data) % blockSize)
-	padText := bytes.Repeat([]byte{byte(padding)}, padding)
-	return append(data, padText...)
+	out := make([]byte, len(data)+padding)
+	copy(out, data)
+	for i := len(data); i < len(out); i++ {
+		out[i] = byte(padding)
+	}
+	return out
 }
 
 func pkcs7Unpad(data []byte, blockSize int) ([]byte, error) {

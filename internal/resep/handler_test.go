@@ -85,6 +85,8 @@ func (m *mockResepService) DaftarMetodeRacik(ctx context.Context) ([]resep.Metod
 	return []resep.MetodeRacik{{Kode: "PULV", Nama: "Puyer"}}, nil
 }
 
+func (m *mockResepService) SetMaxEditRalanJam(jam int) {}
+
 func authMwForResep(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), middleware.UserClaimKey, &token.Claims{KodeDokter: "DR01"})
@@ -342,6 +344,122 @@ func TestResepHandler_DuplicateDecryptedObat(t *testing.T) {
 
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("expected 201 Created, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+}
+
+func TestResepHandler_Batch4Hardening(t *testing.T) {
+	noRawat := "2026/09/03/000001"
+	encKunjungan, _ := crypto.Encrypt(noRawat, testEncKey)
+	encResep, _ := crypto.Encrypt("202609030001", testEncKey)
+	encObat, _ := crypto.Encrypt("OB001", testEncKey)
+	past := time.Now().Add(-5 * time.Minute)
+	noOpMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+
+	t.Run("DetailResep mengembalikan 404 saat service mengembalikan nil tanpa panic", func(t *testing.T) {
+		mockSvc := &mockResepService{
+			detailResepFn: func(ctx context.Context, noResep string) (*resep.Resep, error) {
+				return nil, nil
+			},
+		}
+		mux := http.NewServeMux()
+		resep.NewHandler(mockSvc, testEncKey).RegisterRoutes(mux, authMwForResep, noOpMw)
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/resep/"+encResep, nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 Not Found, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("DetailResep dan UpdateResep mempertahankan token path id_resep", func(t *testing.T) {
+		mockSvc := &mockResepService{
+			detailResepFn: func(ctx context.Context, noResep string) (*resep.Resep, error) {
+				return &resep.Resep{NoResep: noResep, NoRawat: noRawat, Status: "ralan"}, nil
+			},
+			updateResepFn: func(ctx context.Context, kodeDokter, nr, noResep string, st shared.StatusLanjut, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				return &resep.Resep{NoResep: noResep, NoRawat: nr, Status: "ralan"}, nil
+			},
+		}
+		mux := http.NewServeMux()
+		resep.NewHandler(mockSvc, testEncKey).RegisterRoutes(mux, authMwForResep, noOpMw)
+
+		reqDetail := httptest.NewRequest(http.MethodGet, "/api/v1/resep/"+encResep, nil)
+		rrDetail := httptest.NewRecorder()
+		mux.ServeHTTP(rrDetail, reqDetail)
+		if rrDetail.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rrDetail.Code)
+		}
+		var respDetail struct {
+			Data resep.Resep `json:"data"`
+		}
+		_ = json.Unmarshal(rrDetail.Body.Bytes(), &respDetail)
+		if respDetail.Data.Id != encResep {
+			t.Fatalf("DetailResep expected exact path token %q, got %q", encResep, respDetail.Data.Id)
+		}
+
+		body, _ := json.Marshal(resep.SimpanResepRequest{
+			NoRawat:          " " + noRawat + " ",
+			TanggalPeresepan: past.Format("2006-01-02"),
+			JamPeresepan:     past.Format("15:04:05"),
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: encObat, Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		})
+		reqUpdate := httptest.NewRequest(http.MethodPut, "/api/v1/resep/ralan/"+encKunjungan+"/"+encResep, bytes.NewReader(body))
+		rrUpdate := httptest.NewRecorder()
+		mux.ServeHTTP(rrUpdate, reqUpdate)
+		if rrUpdate.Code != http.StatusOK {
+			t.Fatalf("UpdateResep with padded no_rawat expected 200 after Sanitize, got %d: %s", rrUpdate.Code, rrUpdate.Body.String())
+		}
+		var respUpdate struct {
+			Data resep.Resep `json:"data"`
+		}
+		_ = json.Unmarshal(rrUpdate.Body.Bytes(), &respUpdate)
+		if respUpdate.Data.Id != encResep {
+			t.Fatalf("UpdateResep expected exact path token %q, got %q", encResep, respUpdate.Data.Id)
+		}
+	})
+
+	t.Run("SimpanResep urutan DecodeJSON -> Sanitize -> Validate -> cek NoRawat", func(t *testing.T) {
+		mockSvc := &mockResepService{
+			simpanResepFn: func(ctx context.Context, kodeDokter string, st shared.StatusLanjut, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				return &resep.Resep{NoResep: "202609030002", NoRawat: req.NoRawat, Status: "ralan"}, nil
+			},
+		}
+		mux := http.NewServeMux()
+		resep.NewHandler(mockSvc, testEncKey).RegisterRoutes(mux, authMwForResep, noOpMw)
+
+		// Empty no_rawat should trigger Validate (422), not mismatch (400)
+		emptyBody, _ := json.Marshal(resep.SimpanResepRequest{
+			NoRawat: "   ",
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: encObat, Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		})
+		reqEmpty := httptest.NewRequest(http.MethodPost, "/api/v1/resep/ralan/"+encKunjungan, bytes.NewReader(emptyBody))
+		rrEmpty := httptest.NewRecorder()
+		mux.ServeHTTP(rrEmpty, reqEmpty)
+		if rrEmpty.Code != http.StatusBadRequest || !bytes.Contains(rrEmpty.Body.Bytes(), []byte("Validasi gagal")) || !bytes.Contains(rrEmpty.Body.Bytes(), []byte("no_rawat")) {
+			t.Fatalf("expected 400 ValidationError for empty no_rawat, got %d: %s", rrEmpty.Code, rrEmpty.Body.String())
+		}
+
+		// Padded no_rawat matching URL should pass after Sanitize
+		paddedBody, _ := json.Marshal(resep.SimpanResepRequest{
+			NoRawat:          "  " + noRawat + "  ",
+			TanggalPeresepan: past.Format("2006-01-02"),
+			JamPeresepan:     past.Format("15:04:05"),
+			ResepDokter: []resep.ResepDokterInput{
+				{ItemObatInput: resep.ItemObatInput{IdObat: encObat, Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		})
+		reqPadded := httptest.NewRequest(http.MethodPost, "/api/v1/resep/ralan/"+encKunjungan, bytes.NewReader(paddedBody))
+		rrPadded := httptest.NewRecorder()
+		mux.ServeHTTP(rrPadded, reqPadded)
+		if rrPadded.Code != http.StatusCreated {
+			t.Fatalf("expected 201 Created for whitespace-padded no_rawat after Sanitize, got %d: %s", rrPadded.Code, rrPadded.Body.String())
 		}
 	})
 }

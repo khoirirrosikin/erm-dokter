@@ -1,6 +1,7 @@
 package obat
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -91,11 +92,18 @@ func (f *FilterDaftarObat) Sanitize() {
 }
 
 func (f FilterDaftarObat) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := f.Page - 1
+	if p > math.MaxInt/f.Limit {
+		return math.MaxInt
+	}
+	return p * f.Limit
 }
 
-func (f *FilterDaftarObat) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f *FilterDaftarObat) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if !shared.SortOrder(f.SortOrder).IsValid() {
 		errs["sort_order"] = "Arah pengurutan tidak valid (pilihan: ASC, DESC)"
@@ -111,7 +119,7 @@ func (f *FilterDaftarObat) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

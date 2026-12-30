@@ -73,6 +73,8 @@ func MergeOpenAPISpecs(baseBytes []byte, moduleFiles [][]byte) ([]byte, error) {
 		}
 	}
 
+	ensureComponentResponseAliases(componentsNode)
+
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(4)
@@ -82,6 +84,53 @@ func MergeOpenAPISpecs(baseBytes []byte, moduleFiles [][]byte) ([]byte, error) {
 	_ = encoder.Close()
 
 	return buf.Bytes(), nil
+}
+
+func ensureComponentResponseAliases(componentsNode *yaml.Node) {
+	responsesNode := findChildNode(componentsNode, "responses")
+	if responsesNode == nil || responsesNode.Kind != yaml.MappingNode {
+		return
+	}
+
+	aliases := []struct {
+		alias  string
+		target string
+	}{
+		{alias: "BadRequestResponse", target: "BadRequestError"},
+		{alias: "UnauthorizedResponse", target: "UnauthorizedError"},
+	}
+
+	for _, item := range aliases {
+		if findChildNode(responsesNode, item.alias) != nil {
+			continue
+		}
+		if findChildNode(responsesNode, item.target) == nil {
+			continue
+		}
+
+		aliasKey := &yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!str",
+			Value: item.alias,
+		}
+		aliasVal := &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				{
+					Kind:  yaml.ScalarNode,
+					Tag:   "!!str",
+					Value: "$ref",
+				},
+				{
+					Kind:  yaml.ScalarNode,
+					Tag:   "!!str",
+					Value: "#/components/responses/" + item.target,
+				},
+			},
+		}
+		responsesNode.Content = append(responsesNode.Content, aliasKey, aliasVal)
+	}
 }
 
 func findChildNode(mapping *yaml.Node, key string) *yaml.Node {

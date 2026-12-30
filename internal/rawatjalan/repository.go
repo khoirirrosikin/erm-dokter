@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"erm-dokter/internal/pkg/database"
+	"erm-dokter/internal/shared/apperror"
 	"erm-dokter/internal/shared/formatter"
 )
 
@@ -50,7 +52,7 @@ const colsKunjunganBukanRujukan = `
 		COALESCE(p.nm_pasien, '') AS nama_pasien,
 		COALESCE(p.jk, '') AS jenis_kelamin,
 		COALESCE(DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d'), '') AS tanggal_lahir,
-		COALESCE(r.almt_pj, '') AS alamat,
+		COALESCE(NULLIF(p.alamat, ''), r.almt_pj, '') AS alamat,
 		COALESCE(r.kd_poli, '') AS kode_poli_asal,
 		COALESCE(pol.nm_poli, '') AS nama_poli_asal,
 		COALESCE(r.kd_dokter, '') AS kode_dokter_asal,
@@ -92,7 +94,7 @@ const colsKunjunganRujukan = `
 		COALESCE(p.nm_pasien, '') AS nama_pasien,
 		COALESCE(p.jk, '') AS jenis_kelamin,
 		COALESCE(DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d'), '') AS tanggal_lahir,
-		COALESCE(r.almt_pj, '') AS alamat,
+		COALESCE(NULLIF(p.alamat, ''), r.almt_pj, '') AS alamat,
 		COALESCE(r.kd_poli, '') AS kode_poli_asal,
 		COALESCE(pol.nm_poli, '') AS nama_poli_asal,
 		COALESCE(r.kd_dokter, '') AS kode_dokter_asal,
@@ -123,8 +125,8 @@ const selectKunjunganRujukan = colsKunjunganRujukan + `
 	INNER JOIN poliklinik pol ON r.kd_poli = pol.kd_poli
 	INNER JOIN dokter d ON r.kd_dokter = d.kd_dokter
 	INNER JOIN penjab pj ON r.kd_pj = pj.kd_pj
-	INNER JOIN poliklinik pol_rip ON rip.kd_poli = pol_rip.kd_poli
-	INNER JOIN dokter d_rip ON rip.kd_dokter = d_rip.kd_dokter
+	LEFT JOIN poliklinik pol_rip ON rip.kd_poli = pol_rip.kd_poli
+	LEFT JOIN dokter d_rip ON rip.kd_dokter = d_rip.kd_dokter
 `
 
 func normalizeAntreanSort(orderBy, sortOrder string) (string, string) {
@@ -151,11 +153,11 @@ func buildAntreanOrderClause(orderBy, sortOrder string, isRujukan bool) string {
 	case "penjamin":
 		return fmt.Sprintf("pj.png_jawab %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
 	case "status_pemeriksaan":
-		return fmt.Sprintf("r.stts %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
+		return fmt.Sprintf("CAST(r.stts AS CHAR) %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
 	case "status_lanjut":
-		return fmt.Sprintf("r.status_lanjut %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
+		return fmt.Sprintf("CAST(r.status_lanjut AS CHAR) %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
 	case "status_bayar":
-		return fmt.Sprintf("r.status_bayar %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
+		return fmt.Sprintf("CAST(r.status_bayar AS CHAR) %s, r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", sortOrder, tieTail)
 	case "jenis_antrean":
 		return fmt.Sprintf("r.tgl_registrasi ASC, r.jam_reg ASC, r.no_rawat ASC%s", tieTail)
 	default:
@@ -266,7 +268,6 @@ func scanKunjungan(s scanner) (*KunjunganRawatJalan, error) {
 	if err != nil {
 		return nil, err
 	}
-	k.JenisKelamin = k.FormatJenisKelamin()
 	k.Umur = k.FormatUmur()
 	return &k, nil
 }
@@ -319,6 +320,11 @@ func buildBranchConditions(noRawatCol string, dokterCol string, kodeDokter strin
 		args = append(args, filter.StatusPemeriksaan)
 	}
 
+	if filter.StatusBayar != "" {
+		conditions = append(conditions, "r.status_bayar = ?")
+		args = append(args, filter.StatusBayar)
+	}
+
 	if filter.StatusLanjut != "" {
 		conditions = append(conditions, "r.status_lanjut = ?")
 		args = append(args, filter.StatusLanjut)
@@ -338,10 +344,7 @@ func buildBranchConditions(noRawatCol string, dokterCol string, kodeDokter strin
 }
 
 func (r *repository) countBukanRujukan(ctx context.Context, kodeDokter string, filter FilterAntreanDokter) (int, error) {
-	from := "FROM reg_periksa r"
-	if filter.Keyword != "" {
-		from += " INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
-	}
+	from := "FROM reg_periksa r INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
 	where, args := buildBranchConditions("r.no_rawat", "r.kd_dokter", kodeDokter, filter)
 	query := "SELECT COUNT(*) " + from + where
 	var count int
@@ -352,10 +355,7 @@ func (r *repository) countBukanRujukan(ctx context.Context, kodeDokter string, f
 }
 
 func (r *repository) countRujukan(ctx context.Context, kodeDokter string, filter FilterAntreanDokter) (int, error) {
-	from := "FROM rujukan_internal_poli rip INNER JOIN reg_periksa r ON rip.no_rawat = r.no_rawat"
-	if filter.Keyword != "" {
-		from += " INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
-	}
+	from := "FROM rujukan_internal_poli rip INNER JOIN reg_periksa r ON rip.no_rawat = r.no_rawat INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
 	where, args := buildBranchConditions("rip.no_rawat", "rip.kd_dokter", kodeDokter, filter)
 	query := "SELECT COUNT(*) " + from + where
 	var count int
@@ -397,10 +397,7 @@ func (r *repository) queryBukanRujukanPage(
 	limit int,
 	offset int,
 ) ([]KunjunganRawatJalan, error) {
-	innerFrom := "FROM reg_periksa r"
-	if filter.Keyword != "" || orderBy == "nama_pasien" {
-		innerFrom += " INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
-	}
+	innerFrom := "FROM reg_periksa r INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
 	if orderBy == "penjamin" {
 		innerFrom += " INNER JOIN penjab pj ON r.kd_pj = pj.kd_pj"
 	}
@@ -435,10 +432,7 @@ func (r *repository) queryRujukanPage(
 	limit int,
 	offset int,
 ) ([]KunjunganRawatJalan, error) {
-	innerFrom := "FROM rujukan_internal_poli rip INNER JOIN reg_periksa r ON rip.no_rawat = r.no_rawat"
-	if filter.Keyword != "" || orderBy == "nama_pasien" {
-		innerFrom += " INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
-	}
+	innerFrom := "FROM rujukan_internal_poli rip INNER JOIN reg_periksa r ON rip.no_rawat = r.no_rawat INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis"
 	if orderBy == "penjamin" {
 		innerFrom += " INNER JOIN penjab pj ON r.kd_pj = pj.kd_pj"
 	}
@@ -459,8 +453,8 @@ func (r *repository) queryRujukanPage(
 	INNER JOIN poliklinik pol ON r.kd_poli = pol.kd_poli
 	INNER JOIN dokter d ON r.kd_dokter = d.kd_dokter
 	INNER JOIN penjab pj ON r.kd_pj = pj.kd_pj
-	INNER JOIN poliklinik pol_rip ON rip.kd_poli = pol_rip.kd_poli
-	INNER JOIN dokter d_rip ON rip.kd_dokter = d_rip.kd_dokter
+	LEFT JOIN poliklinik pol_rip ON rip.kd_poli = pol_rip.kd_poli
+	LEFT JOIN dokter d_rip ON rip.kd_dokter = d_rip.kd_dokter
 	ORDER BY %s`, colsKunjunganRujukan, innerFrom, where, orderClause, orderClause)
 
 	pageArgs := append(append([]any(nil), args...), limit, offset)
@@ -586,7 +580,13 @@ func (r *repository) DaftarAntreanDokter(ctx context.Context, kodeDokter string,
 			return daftarAntrean, totalData, nil
 		}
 
+		if offset > math.MaxInt-limit {
+			return nil, 0, apperror.NewBusinessError("Halaman yang diminta melebihi batas maksimum paginasi antrean")
+		}
 		innerLimit := offset + limit
+		if innerLimit > MaxOffsetAntrean+MaxLimitAntrean {
+			return nil, 0, apperror.NewBusinessError("Halaman yang diminta melebihi batas maksimum paginasi antrean")
+		}
 		if innerLimit > totalData {
 			innerLimit = totalData
 		}
@@ -677,16 +677,12 @@ func (r *repository) DetailKunjungan(ctx context.Context, noRawat string, kodeDo
 
 func (r *repository) RiwayatKunjunganPasien(ctx context.Context, noRekamMedis string) ([]KunjunganRawatJalan, error) {
 	query := fmt.Sprintf(`
-		SELECT * 
-		FROM (
-			%s WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?
-			UNION ALL
-			%s WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?
-		) AS t 
-		ORDER BY t.tanggal_registrasi DESC, t.jam_registrasi DESC
-	`, selectKunjunganBukanRujukan, selectKunjunganRujukan)
+		%s
+		WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?
+		ORDER BY r.tgl_registrasi DESC, r.jam_reg DESC, r.no_rawat DESC
+	`, selectKunjunganBukanRujukan)
 
-	rows, err := r.db.QueryContext(ctx, query, noRekamMedis, noRekamMedis)
+	rows, err := r.db.QueryContext(ctx, query, noRekamMedis)
 	if err != nil {
 		return nil, fmt.Errorf("gagal query riwayat kunjungan pasien: %w", err)
 	}

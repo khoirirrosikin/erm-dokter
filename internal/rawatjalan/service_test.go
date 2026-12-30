@@ -136,10 +136,10 @@ func TestDaftarAntreanDokter_ValidationError(t *testing.T) {
 		t.Fatal("expected validation error, got nil")
 	}
 
-	if _, exists := validationErr["order_by"]; !exists {
+	if _, exists := validationErr.Fields["order_by"]; !exists {
 		t.Error("expected validation error for 'order_by'")
 	}
-	if _, exists := validationErr["sort_order"]; !exists {
+	if _, exists := validationErr.Fields["sort_order"]; !exists {
 		t.Error("expected validation error for 'sort_order'")
 	}
 }
@@ -178,7 +178,7 @@ func TestDaftarAntreanDokter_MinKeywordLength(t *testing.T) {
 		t.Fatal("expected validation error for short keyword, got nil")
 	}
 
-	if _, exists := validationErr["keyword"]; !exists {
+	if _, exists := validationErr.Fields["keyword"]; !exists {
 		t.Error("expected validation error for 'keyword'")
 	}
 }
@@ -405,13 +405,17 @@ func TestPanggilAntrean(t *testing.T) {
 		}
 	})
 
-	t.Run("Validasi URL Display Kosong", func(t *testing.T) {
+	t.Run("Validasi URL Display Kosong Mengembalikan Internal Error (500)", func(t *testing.T) {
 		repo := &mockRepository{}
 		svc := rawatjalan.NewService(repo, log, "")
 
 		_, err := svc.PanggilAntrean(ctx, "2026/09/04/000001", "U0001", "D001")
 		if err == nil {
 			t.Fatal("diharapkan error ketika URL display kosong")
+		}
+		var bizErr *apperror.BusinessError
+		if errors.As(err, &bizErr) {
+			t.Fatalf("expected internal error (500), got BusinessError: %v", err)
 		}
 		if !strings.Contains(err.Error(), "URL display antrean poli belum dikonfigurasi") {
 			t.Errorf("pesan error tidak sesuai: %v", err)
@@ -621,7 +625,7 @@ func TestPanggilAntrean(t *testing.T) {
 		}
 	})
 
-	t.Run("Server Display Error 500", func(t *testing.T) {
+	t.Run("Server Display Error 500 Mengembalikan Internal Error (500)", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("Internal Server Error"))
@@ -635,8 +639,57 @@ func TestPanggilAntrean(t *testing.T) {
 		if err == nil {
 			t.Fatal("diharapkan error ketika server display merespon status 500")
 		}
+		var bizErr *apperror.BusinessError
+		if errors.As(err, &bizErr) {
+			t.Fatalf("expected internal error (500), got BusinessError: %v", err)
+		}
 		if !strings.Contains(err.Error(), "status error 500") {
 			t.Errorf("pesan error tidak sesuai: %v", err)
+		}
+	})
+
+	t.Run("Gagal Menghubungi Server Display Mengembalikan Internal Error (500)", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedURL := server.URL
+		server.Close()
+
+		repo := &mockRepository{}
+		svc := rawatjalan.NewService(repo, log, closedURL)
+
+		_, err := svc.PanggilAntrean(ctx, "2026/09/04/000001", "U0001", "D001")
+		if err == nil {
+			t.Fatal("diharapkan error ketika gagal menghubungi server display")
+		}
+		var bizErr *apperror.BusinessError
+		if errors.As(err, &bizErr) {
+			t.Fatalf("expected internal error (500), got BusinessError: %v", err)
+		}
+	})
+
+	t.Run("Default maxEditJam Ralan 24 Jam (SATUSEHAT)", func(t *testing.T) {
+		expired25h := time.Now().Add(-25 * time.Hour)
+		repo := &mockRepository{
+			getInfoPanggilAntreanFunc: func(ctx context.Context, noRawat string, kodeDokter string) (*rawatjalan.InfoPanggilAntrean, error) {
+				return &rawatjalan.InfoPanggilAntrean{
+					TanggalRegistrasi: expired25h.Format("2006-01-02"),
+					JamRegistrasi:     expired25h.Format("15:04:05"),
+					StatusPemeriksaan: "Belum",
+					KodeDokterAsal:    "D001",
+					KodePoliAsal:      "U0001",
+				}, nil
+			},
+		}
+		svcDefault := rawatjalan.NewService(repo, log, "http://example.com/api.php")
+		_, err := svcDefault.PanggilAntrean(ctx, "2026/09/01/000001", "", "D001")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) || !strings.Contains(err.Error(), "24 jam") {
+			t.Fatalf("expected ForbiddenError mentioning 24 jam, got %T (%v)", err, err)
+		}
+
+		svcFallback := rawatjalan.NewServiceWithConfig(repo, log, 0, "http://example.com/api.php")
+		_, err = svcFallback.PanggilAntrean(ctx, "2026/09/01/000001", "", "D001")
+		if !errors.As(err, &forbidden) || !strings.Contains(err.Error(), "24 jam") {
+			t.Fatalf("expected fallback ForbiddenError mentioning 24 jam, got %T (%v)", err, err)
 		}
 	})
 }

@@ -23,11 +23,10 @@ type LoginResponse struct {
 
 func (r *LoginRequest) Sanitize() {
 	r.Username = strings.TrimSpace(r.Username)
-	r.Password = strings.TrimSpace(r.Password)
 }
 
-func (r *LoginRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *LoginRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if r.Username == "" {
 		errs["username"] = "Username wajib diisi"
 	}
@@ -35,7 +34,7 @@ func (r *LoginRequest) Validate() apperror.ValidationError {
 		errs["password"] = "Password wajib diisi"
 	}
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

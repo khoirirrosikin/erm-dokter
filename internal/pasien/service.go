@@ -3,6 +3,7 @@ package pasien
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/shared"
@@ -44,7 +45,7 @@ func (s *service) DetailPasien(ctx context.Context, noRM string) (*Pasien, error
 
 func (s *service) CariPasien(ctx context.Context, kataKunci string) ([]Pasien, error) {
 	cleanKunci := strings.TrimSpace(kataKunci)
-	if len(cleanKunci) < 3 {
+	if utf8.RuneCountInString(cleanKunci) < 3 {
 		return nil, apperror.NewBusinessError("Kata kunci pencarian minimal 3 karakter")
 	}
 
@@ -74,6 +75,15 @@ func (s *service) RiwayatKunjunganPasien(ctx context.Context, noRM string, filte
 	cleanNoRM := strings.TrimSpace(noRM)
 	if cleanNoRM == "" {
 		return nil, shared.PaginationMeta{}, apperror.NewBusinessError("Nomor rekam medis wajib diisi")
+	}
+
+	p, err := s.repo.CariByNoRM(ctx, cleanNoRM)
+	if err != nil {
+		s.log.Error("Gagal memeriksa keberadaan pasien %s: %v", cleanNoRM, err)
+		return nil, shared.PaginationMeta{}, err
+	}
+	if p == nil {
+		return nil, shared.PaginationMeta{}, apperror.NewNotFoundError("Data pasien tidak ditemukan")
 	}
 
 	list, total, err := s.repo.RiwayatKunjunganPasien(ctx, cleanNoRM, filter)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"erm-dokter/internal/shared"
@@ -47,7 +48,7 @@ func buildOrderClause(orderBy, sortOrder string, hasDepo bool) string {
 		return fmt.Sprintf("stok %s, dtb.nama_brng ASC, dtb.kode_brng ASC", sortOrder)
 	case "nama_depo":
 		if hasDepo {
-			return "dtb.nama_brng ASC, dtb.kode_brng ASC"
+			return fmt.Sprintf("bg.nm_bangsal %s, dtb.nama_brng ASC, dtb.kode_brng ASC", sortOrder)
 		}
 		return fmt.Sprintf("dtb.nama_brng %s, dtb.kode_brng ASC", sortOrder)
 	case "nama_jenis":
@@ -133,8 +134,8 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 	baseFrom := `FROM databarang dtb 
 		INNER JOIN kategori_barang kb ON dtb.kode_kategori = kb.kode 
 		INNER JOIN golongan_barang gb ON dtb.kode_golongan = gb.kode 
-		INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns
-		WHERE dtb.status = '1'`
+		INNER JOIN jenis jn ON dtb.kdjns = jn.kdjns`
+	baseWhere := "\n\t\tWHERE dtb.status = '1'"
 
 	var conditions []string
 	var filterArgs []any
@@ -156,14 +157,14 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 		filterArgs = append(filterArgs, kategori)
 	}
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
-		keywordPattern := keyword + "%"
-		conditions = append(conditions, "(dtb.nama_brng LIKE ? OR dtb.letak_barang LIKE ?)")
-		filterArgs = append(filterArgs, keywordPattern, keywordPattern)
+		keywordPattern := "%" + keyword + "%"
+		conditions = append(conditions, "(dtb.nama_brng LIKE ? OR dtb.kode_brng LIKE ? OR dtb.letak_barang LIKE ?)")
+		filterArgs = append(filterArgs, keywordPattern, keywordPattern, keywordPattern)
 	}
 
-	whereClause := ""
+	whereClause := baseWhere
 	if len(conditions) > 0 {
-		whereClause = " AND " + strings.Join(conditions, " AND ")
+		whereClause += " AND " + strings.Join(conditions, " AND ")
 	}
 
 	countQuery := "SELECT COUNT(*) " + baseFrom + whereClause
@@ -172,30 +173,47 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 		return nil, 0, err
 	}
 
-	offset64 := int64(page-1) * int64(limit)
+	var offset64 int64
+	if page > 1 {
+		p := int64(page - 1)
+		l := int64(limit)
+		if p > math.MaxInt64/l {
+			offset64 = math.MaxInt64
+		} else {
+			offset64 = p * l
+		}
+	}
 	if total == 0 || offset64 >= total {
 		return make([]Obat, 0), total, nil
 	}
 
 	stokExpr := "0 AS stok"
 	var selectPrefixArgs []any
+	var extraJoins string
+	var extraJoinArgs []any
 	if orderBy == "stok" {
 		if hasDepo {
-			stokExpr = "COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb WHERE gdb.kode_brng = dtb.kode_brng AND gdb.kd_bangsal = ?), 0) AS stok"
-			selectPrefixArgs = append(selectPrefixArgs, targetKodeDepo)
+			stokExpr = "COALESCE(gs.total_stok, 0) AS stok"
+			extraJoins += "\n\t\tINNER JOIN (SELECT kode_brng, SUM(stok) AS total_stok FROM gudangbarang WHERE kd_bangsal IN (?) GROUP BY kode_brng) gs ON gs.kode_brng = dtb.kode_brng"
+			extraJoinArgs = append(extraJoinArgs, targetKodeDepo)
 		} else if len(r.kodeDepo) > 0 {
 			depoPlaceholders := shared.CreateInPlaceholders(len(r.kodeDepo))
-			stokExpr = fmt.Sprintf(
-				"COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal WHERE gdb.kode_brng = dtb.kode_brng AND bg.status = '1' AND gdb.kd_bangsal IN (%s)), 0) AS stok",
+			stokExpr = "COALESCE(gs.total_stok, 0) AS stok"
+			extraJoins += fmt.Sprintf(
+				"\n\t\tLEFT JOIN (SELECT gdb.kode_brng, SUM(gdb.stok) AS total_stok FROM gudangbarang gdb INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal WHERE bg.status = '1' AND gdb.kd_bangsal IN (%s) GROUP BY gdb.kode_brng) gs ON gs.kode_brng = dtb.kode_brng",
 				depoPlaceholders,
 			)
 			for _, kd := range r.kodeDepo {
-				selectPrefixArgs = append(selectPrefixArgs, kd)
+				extraJoinArgs = append(extraJoinArgs, kd)
 			}
 		}
 	}
+	if hasDepo && orderBy == "nama_depo" {
+		extraJoins += "\n\t\tINNER JOIN bangsal bg ON bg.kd_bangsal = ?"
+		extraJoinArgs = append(extraJoinArgs, targetKodeDepo)
+	}
 
-	depoCols := "'' AS kode_depo,\n\t\t\t'Semua Depo' AS nama_depo,"
+	depoCols := "'' AS kode_depo,\n\t\t\t'' AS nama_depo,"
 	if hasDepo {
 		depoCols = "? AS kode_depo,\n\t\t\t? AS nama_depo,"
 		selectPrefixArgs = append(selectPrefixArgs, targetKodeDepo, targetNamaDepo)
@@ -218,9 +236,10 @@ func (r *repository) DaftarObat(ctx context.Context, filter FilterDaftarObat) ([
 			COALESCE(kb.nama, '') AS nama_kategori `, stokExpr, depoCols)
 
 	orderClause := " ORDER BY " + buildOrderClause(orderBy, sortOrder, hasDepo)
-	selectQuery := selectCols + baseFrom + whereClause + orderClause + " LIMIT ? OFFSET ?"
-	dataArgs := make([]any, 0, len(selectPrefixArgs)+len(filterArgs)+2)
+	selectQuery := selectCols + baseFrom + extraJoins + whereClause + orderClause + " LIMIT ? OFFSET ?"
+	dataArgs := make([]any, 0, len(selectPrefixArgs)+len(extraJoinArgs)+len(filterArgs)+2)
 	dataArgs = append(dataArgs, selectPrefixArgs...)
+	dataArgs = append(dataArgs, extraJoinArgs...)
 	dataArgs = append(dataArgs, filterArgs...)
 	dataArgs = append(dataArgs, limit, int(offset64))
 
@@ -523,11 +542,17 @@ func (r *repository) CekKeberadaanObat(ctx context.Context, listKodeObat []strin
 	}
 
 	uniqueCodes := make([]string, 0, len(listKodeObat))
-	seen := make(map[string]bool)
+	seenUpper := make(map[string]bool)
+	inputsByUpper := make(map[string][]string)
 	for _, code := range listKodeObat {
 		trimmed := strings.TrimSpace(code)
-		if trimmed != "" && !seen[trimmed] {
-			seen[trimmed] = true
+		if trimmed == "" {
+			continue
+		}
+		upper := strings.ToUpper(trimmed)
+		inputsByUpper[upper] = append(inputsByUpper[upper], trimmed)
+		if !seenUpper[upper] {
+			seenUpper[upper] = true
 			uniqueCodes = append(uniqueCodes, trimmed)
 		}
 	}
@@ -555,7 +580,13 @@ func (r *repository) CekKeberadaanObat(ctx context.Context, listKodeObat []strin
 		if err := rows.Scan(&kode); err != nil {
 			return nil, err
 		}
-		foundMap[kode] = true
+		trimmedDB := strings.TrimSpace(kode)
+		upperDB := strings.ToUpper(trimmedDB)
+		foundMap[trimmedDB] = true
+		foundMap[upperDB] = true
+		for _, orig := range inputsByUpper[upperDB] {
+			foundMap[orig] = true
+		}
 	}
 
 	if err := rows.Err(); err != nil {

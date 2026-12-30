@@ -1,13 +1,19 @@
 package berkasdigital
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
 	"erm-dokter/internal/pkg/crypto"
+	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/pkg/response"
 	"erm-dokter/internal/shared/apperror"
 )
@@ -28,14 +34,44 @@ type Handler struct {
 	service          Service
 	encryptionKey    string
 	writeIdleTimeout time.Duration
+	log              *logger.Logger
 }
 
-func NewHandler(service Service, encryptionKey string) *Handler {
+func NewHandler(service Service, encryptionKey string, loggers ...*logger.Logger) *Handler {
+	var l *logger.Logger
+	if len(loggers) > 0 {
+		l = loggers[0]
+	}
 	return &Handler{
 		service:          service,
 		encryptionKey:    encryptionKey,
 		writeIdleTimeout: defaultWriteIdleWindow,
+		log:              l,
 	}
+}
+
+func (h *Handler) logError(format string, args ...any) {
+	if h.log != nil {
+		h.log.Error(format, args...)
+		return
+	}
+	if svcImpl, ok := h.service.(*service); ok && svcImpl != nil && svcImpl.log != nil {
+		svcImpl.log.Error(format, args...)
+		return
+	}
+	slog.Error(fmt.Sprintf(format, args...))
+}
+
+func (h *Handler) logWarn(format string, args ...any) {
+	if h.log != nil {
+		h.log.Warn(format, args...)
+		return
+	}
+	if svcImpl, ok := h.service.(*service); ok && svcImpl != nil && svcImpl.log != nil {
+		svcImpl.log.Warn(format, args...)
+		return
+	}
+	slog.Warn(fmt.Sprintf(format, args...))
 }
 
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, authMiddleware func(http.HandlerFunc) http.HandlerFunc, timeoutMiddleware func(http.HandlerFunc) http.HandlerFunc) {
@@ -44,6 +80,21 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, authMiddleware func(http.Ha
 }
 
 func (h *Handler) StreamBerkasDigital(w http.ResponseWriter, r *http.Request) {
+	headersWritten := false
+	defer func() {
+		if rec := recover(); rec != nil {
+			if rec == http.ErrAbortHandler {
+				panic(http.ErrAbortHandler)
+			}
+			h.logError("panic pada streaming berkas digital: %v\n%s", rec, debug.Stack())
+			if !headersWritten {
+				apperror.HandleError(w, fmt.Errorf("panic recovered in berkas digital stream: %v", rec))
+				return
+			}
+			panic(http.ErrAbortHandler)
+		}
+	}()
+
 	idBerkas := strings.TrimSpace(r.PathValue("id_berkas"))
 	if idBerkas == "" {
 		apperror.HandleError(w, apperror.NewBusinessError("ID berkas digital wajib diisi"))
@@ -63,6 +114,9 @@ func (h *Handler) StreamBerkasDigital(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := WithRangeHeaders(r.Context(), r.Header.Get("Range"), r.Header.Get("If-Range"))
+	if r.Method == http.MethodHead {
+		ctx = WithRequestMethod(ctx, http.MethodHead)
+	}
 	stream, err := h.service.GetBerkasStream(ctx, targetURL)
 	if err != nil {
 		apperror.HandleError(w, err)
@@ -79,6 +133,7 @@ func (h *Handler) StreamBerkasDigital(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Accept-Ranges", ar)
 		}
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		headersWritten = true
 		return
 	}
 
@@ -123,6 +178,11 @@ func (h *Handler) StreamBerkasDigital(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(writeWindow))
 	w.WriteHeader(statusCode)
+	headersWritten = true
+
+	if r.Method == http.MethodHead {
+		return
+	}
 
 	bufPtr := streamBufPool.Get().(*[]byte)
 	buf := *bufPtr
@@ -137,6 +197,14 @@ func (h *Handler) StreamBerkasDigital(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if readErr != nil {
+			if !errors.Is(readErr, io.EOF) {
+				if errors.Is(r.Context().Err(), context.Canceled) {
+					h.logWarn("streaming berkas digital dibatalkan oleh klien: %v", readErr)
+					return
+				}
+				h.logError("gagal membaca stream berkas digital dari upstream: %v", readErr)
+				panic(http.ErrAbortHandler)
+			}
 			break
 		}
 	}

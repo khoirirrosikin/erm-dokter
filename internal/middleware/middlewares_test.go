@@ -1,8 +1,10 @@
 package middleware_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"erm-dokter/internal/middleware"
+	"erm-dokter/internal/pkg/logger"
 	"erm-dokter/internal/pkg/response"
 	"erm-dokter/internal/pkg/token"
 )
@@ -451,23 +454,37 @@ func TestTimeoutMiddleware(t *testing.T) {
 		}
 	})
 
-	t.Run("Client Context Canceled Does Not Write False 504", func(t *testing.T) {
+	t.Run("Client Context Canceled Does Not Write False 504 Or Log 200", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		testLog := logger.NewWithOptions(&logBuf, "json", slog.LevelInfo, "test-app")
+
 		ctx, cancel := context.WithCancel(context.Background())
-		handler := timeoutMw(func(w http.ResponseWriter, r *http.Request) {
+		handler := middleware.LoggingMiddlewareWithLogger(testLog)(timeoutMw(func(w http.ResponseWriter, r *http.Request) {
 			cancel()
 			<-r.Context().Done()
 			time.Sleep(10 * time.Millisecond)
-		})
+		}))
 
 		req := httptest.NewRequest(http.MethodGet, "/canceled", nil).WithContext(ctx)
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, req)
 
-		if rr.Code == http.StatusGatewayTimeout {
-			t.Fatalf("Expected client cancellation not to emit 504, got %d", rr.Code)
+		if rr.Code != middleware.StatusClientClosedRequest {
+			t.Fatalf("Expected status 499 on client cancellation, got %d", rr.Code)
 		}
 		if rr.Body.Len() != 0 {
 			t.Fatalf("Expected empty body on client cancellation, got %q", rr.Body.String())
+		}
+
+		var logEntry map[string]any
+		if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &logEntry); err != nil {
+			t.Fatalf("Expected valid JSON log entry, got %q: %v", logBuf.String(), err)
+		}
+		if status, ok := logEntry["status"].(float64); !ok || int(status) != middleware.StatusClientClosedRequest {
+			t.Fatalf("Expected logged status 499 (not 200), got %v", logEntry["status"])
+		}
+		if logEntry["level"] != "WARN" {
+			t.Fatalf("Expected WARN log level for 499, got %v", logEntry["level"])
 		}
 	})
 }

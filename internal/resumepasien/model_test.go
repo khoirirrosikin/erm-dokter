@@ -1,6 +1,8 @@
 package resumepasien_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"erm-dokter/internal/resumepasien"
@@ -58,8 +60,11 @@ func TestSimpanResumePasienRalanRequest_Sanitize_Defaults(t *testing.T) {
 	if req.KodeDiagnosaUtama != "" {
 		t.Errorf("expected KodeDiagnosaUtama '', got '%s'", req.KodeDiagnosaUtama)
 	}
-	if req.KeadaanPulang != resumepasien.KeadaanPulangHidup {
-		t.Errorf("expected default KeadaanPulang 'Hidup', got '%s'", req.KeadaanPulang)
+	if req.KeadaanPulang != "" {
+		t.Errorf("expected empty KeadaanPulang to stay empty (no auto-default), got '%s'", req.KeadaanPulang)
+	}
+	if errs := req.Validate(); errs == nil || errs.Fields["keadaan_pulang"] == "" {
+		t.Errorf("expected validation error on empty keadaan_pulang after Sanitize, got %+v", errs)
 	}
 }
 
@@ -71,14 +76,17 @@ func TestSimpanResumePasienRalanRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors, got nil")
 	}
-	if _, ok := errs["no_rawat"]; !ok {
+	if _, ok := errs.Fields["no_rawat"]; !ok {
 		t.Error("expected error on no_rawat")
 	}
-	if _, ok := errs["keluhan_utama"]; !ok {
+	if _, ok := errs.Fields["keluhan_utama"]; !ok {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, ok := errs["diagnosa_utama"]; !ok {
+	if _, ok := errs.Fields["diagnosa_utama"]; !ok {
 		t.Error("expected error on diagnosa_utama")
+	}
+	if _, ok := errs.Fields["keadaan_pulang"]; !ok {
+		t.Error("expected error on keadaan_pulang")
 	}
 
 	longStr81 := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -98,19 +106,19 @@ func TestSimpanResumePasienRalanRequest_Validation(t *testing.T) {
 	if errsLong == nil {
 		t.Fatal("expected validation errors for long strings, got nil")
 	}
-	if _, ok := errsLong["kode_diagnosa_utama"]; !ok {
+	if _, ok := errsLong.Fields["kode_diagnosa_utama"]; !ok {
 		t.Error("expected error on kode_diagnosa_utama")
 	}
-	if _, ok := errsLong["diagnosa_sekunder3"]; !ok {
+	if _, ok := errsLong.Fields["diagnosa_sekunder3"]; !ok {
 		t.Error("expected error on diagnosa_sekunder3")
 	}
-	if _, ok := errsLong["prosedur_utama"]; !ok {
+	if _, ok := errsLong.Fields["prosedur_utama"]; !ok {
 		t.Error("expected error on prosedur_utama")
 	}
-	if _, ok := errsLong["kode_prosedur_utama"]; !ok {
+	if _, ok := errsLong.Fields["kode_prosedur_utama"]; !ok {
 		t.Error("expected error on kode_prosedur_utama")
 	}
-	if _, ok := errsLong["keadaan_pulang"]; !ok {
+	if _, ok := errsLong.Fields["keadaan_pulang"]; !ok {
 		t.Error("expected error on keadaan_pulang")
 	}
 
@@ -160,13 +168,16 @@ func TestUpdateResumePasienRalanRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors, got nil")
 	}
-	if _, ok := errs["keluhan_utama"]; !ok {
+	if _, ok := errs.Fields["keluhan_utama"]; !ok {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, ok := errs["diagnosa_utama"]; !ok {
+	if _, ok := errs.Fields["diagnosa_utama"]; !ok {
 		t.Error("expected error on diagnosa_utama")
 	}
-	if _, ok := errs["keadaan_pulang"]; !ok {
+	if _, ok := errs.Fields["keadaan_pulang"]; !ok {
+		t.Error("expected error on keadaan_pulang")
+	}
+	if _, ok := errs.Fields["keadaan_pulang"]; !ok {
 		t.Error("expected error on keadaan_pulang")
 	}
 }
@@ -256,28 +267,31 @@ func TestSimpanResumePasienRanapRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors for empty ranap request")
 	}
-	if _, ok := errs["no_rawat"]; !ok {
+	if _, ok := errs.Fields["no_rawat"]; !ok {
 		t.Error("expected error on no_rawat")
 	}
-	if _, ok := errs["diagnosa_awal"]; !ok {
+	if _, ok := errs.Fields["diagnosa_awal"]; !ok {
 		t.Error("expected error on diagnosa_awal")
 	}
-	if _, ok := errs["alasan_rawat"]; !ok {
+	if _, ok := errs.Fields["alasan_rawat"]; !ok {
 		t.Error("expected error on alasan_rawat")
 	}
-	if _, ok := errs["keluhan_utama"]; !ok {
+	if _, ok := errs.Fields["keluhan_utama"]; !ok {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, ok := errs["diagnosa_utama"]; !ok {
+	if _, ok := errs.Fields["diagnosa_utama"]; !ok {
 		t.Error("expected error on diagnosa_utama")
 	}
-	if _, ok := errs["cara_keluar"]; !ok {
-		t.Error("expected error on cara_keluar")
-	}
-	if _, ok := errs["keadaan_pulang"]; !ok {
+	if _, ok := errs.Fields["keadaan_pulang"]; !ok {
 		t.Error("expected error on keadaan_pulang")
 	}
-	if _, ok := errs["dilanjutkan"]; !ok {
+	if _, ok := errs.Fields["cara_keluar"]; !ok {
+		t.Error("expected error on cara_keluar")
+	}
+	if _, ok := errs.Fields["keadaan_pulang"]; !ok {
+		t.Error("expected error on keadaan_pulang")
+	}
+	if _, ok := errs.Fields["dilanjutkan"]; !ok {
 		t.Error("expected error on dilanjutkan")
 	}
 
@@ -303,31 +317,29 @@ func TestSimpanResumePasienRanapRequest_Validation(t *testing.T) {
 	reqInvalidDash.WaktuKontrol = "-"
 	reqInvalidDash.Sanitize()
 	errsDash := reqInvalidDash.Validate()
-	if errsDash == nil || errsDash["waktu_kontrol"] == "" {
+	if errsDash == nil || errsDash.Fields["waktu_kontrol"] == "" {
 		t.Errorf("expected validation error for WaktuKontrol '-', got: %v", errsDash)
 	}
 
 	reqZero := reqValid
 	reqZero.WaktuKontrol = "0000-00-00 00:00:00"
 	reqZero.Sanitize()
-	errsZero := reqZero.Validate()
-	if errsZero == nil || errsZero["waktu_kontrol"] == "" {
-		t.Errorf("expected validation error for 0000-00-00 00:00:00 on Membaik, got: %v", errsZero)
+	if errsZero := reqZero.Validate(); errsZero != nil {
+		t.Errorf("expected nil validation error when WaktuKontrol zero normalized to empty on Membaik, got: %v", errsZero)
 	}
 
 	reqEmptyWaktu := reqValid
 	reqEmptyWaktu.WaktuKontrol = ""
 	reqEmptyWaktu.Sanitize()
-	errsEmpty := reqEmptyWaktu.Validate()
-	if errsEmpty == nil || errsEmpty["waktu_kontrol"] == "" {
-		t.Errorf("expected validation error for empty WaktuKontrol on Membaik, got: %v", errsEmpty)
+	if errsEmpty := reqEmptyWaktu.Validate(); errsEmpty != nil {
+		t.Errorf("expected nil validation error for optional empty WaktuKontrol on Membaik, got: %v", errsEmpty)
 	}
 
 	reqHour14 := reqValid
 	reqHour14.WaktuKontrol = "2026-09-15 14:00:00"
 	reqHour14.Sanitize()
 	errsHour14 := reqHour14.Validate()
-	if errsHour14 == nil || errsHour14["waktu_kontrol"] != "Jam kontrol harus kurang dari jam 14:00" {
+	if errsHour14 == nil || errsHour14.Fields["waktu_kontrol"] != "Jam kontrol harus kurang dari jam 14:00" {
 		t.Errorf("expected 'Jam kontrol harus kurang dari jam 14:00' for 14:00:00, got: %v", errsHour14)
 	}
 
@@ -335,7 +347,7 @@ func TestSimpanResumePasienRanapRequest_Validation(t *testing.T) {
 	reqHour15.WaktuKontrol = "2026-09-15 15:30:00"
 	reqHour15.Sanitize()
 	errsHour15 := reqHour15.Validate()
-	if errsHour15 == nil || errsHour15["waktu_kontrol"] != "Jam kontrol harus kurang dari jam 14:00" {
+	if errsHour15 == nil || errsHour15.Fields["waktu_kontrol"] != "Jam kontrol harus kurang dari jam 14:00" {
 		t.Errorf("expected 'Jam kontrol harus kurang dari jam 14:00' for 15:30:00, got: %v", errsHour15)
 	}
 
@@ -396,5 +408,54 @@ func TestUpdateResumePasienRanapRequest_Validation(t *testing.T) {
 	reqValid.Sanitize()
 	if errs := reqValid.Validate(); errs != nil {
 		t.Errorf("expected valid update request, got: %v", errs)
+	}
+}
+
+func TestResumePasienJSON_NoOmitEmptyOnContractFields(t *testing.T) {
+	ralanBytes, err := json.Marshal(resumepasien.ResumePasienRalan{})
+	if err != nil {
+		t.Fatalf("marshal ralan: %v", err)
+	}
+	ralanJSON := string(ralanBytes)
+	for _, key := range []string{
+		`"kode_diagnosa_utama":""`,
+		`"kode_diagnosa_sekunder":""`,
+		`"kode_diagnosa_sekunder2":""`,
+		`"kode_diagnosa_sekunder3":""`,
+		`"kode_diagnosa_sekunder4":""`,
+		`"kode_prosedur_utama":""`,
+		`"kode_prosedur_sekunder":""`,
+		`"kode_prosedur_sekunder2":""`,
+		`"kode_prosedur_sekunder3":""`,
+	} {
+		if !strings.Contains(ralanJSON, key) {
+			t.Errorf("expected ResumePasienRalan JSON to include %s, got %s", key, ralanJSON)
+		}
+	}
+
+	ranapBytes, err := json.Marshal(resumepasien.ResumePasienRanap{})
+	if err != nil {
+		t.Fatalf("marshal ranap: %v", err)
+	}
+	ranapJSON := string(ranapBytes)
+	for _, key := range []string{
+		`"tanggal_masuk":""`,
+		`"jam_masuk":""`,
+		`"tanggal_keluar":""`,
+		`"jam_keluar":""`,
+		`"kamar":""`,
+		`"kd_diagnosa_utama":""`,
+		`"kd_diagnosa_sekunder":""`,
+		`"kd_diagnosa_sekunder2":""`,
+		`"kd_diagnosa_sekunder3":""`,
+		`"kd_diagnosa_sekunder4":""`,
+		`"kd_prosedur_utama":""`,
+		`"kd_prosedur_sekunder":""`,
+		`"kd_prosedur_sekunder2":""`,
+		`"kd_prosedur_sekunder3":""`,
+	} {
+		if !strings.Contains(ranapJSON, key) {
+			t.Errorf("expected ResumePasienRanap JSON to include %s, got %s", key, ranapJSON)
+		}
 	}
 }

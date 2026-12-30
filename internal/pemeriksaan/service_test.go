@@ -63,6 +63,14 @@ type mockRawatJalanService struct {
 	riwayatKunjunganPasienFunc func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error)
 	getWaktuRegistrasiFunc     func(ctx context.Context, noRawat string) (string, string, bool, error)
 	getInfoRegistrasiFunc      func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
+	cekAksesKunjunganFunc      func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
+	if m.cekAksesKunjunganFunc != nil {
+		return m.cekAksesKunjunganFunc(ctx, noRawat, kodeDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) RiwayatKunjunganPasien(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error) {
@@ -258,13 +266,13 @@ func TestSimpanPemeriksaan_ValidationError(t *testing.T) {
 		t.Fatal("expected validation error, got nil")
 	}
 
-	if _, exists := valErr["no_rawat"]; !exists {
+	if _, exists := valErr.Fields["no_rawat"]; !exists {
 		t.Error("expected validation error for 'no_rawat'")
 	}
-	if _, exists := valErr["kesadaran"]; !exists {
+	if _, exists := valErr.Fields["kesadaran"]; !exists {
 		t.Error("expected validation error for 'kesadaran'")
 	}
-	if _, exists := valErr["keluhan"]; !exists {
+	if _, exists := valErr.Fields["keluhan"]; !exists {
 		t.Error("expected validation error for 'keluhan'")
 	}
 }
@@ -432,7 +440,7 @@ func TestSimpanPemeriksaan_WaktuMasaDepanValidation(t *testing.T) {
 	if valErr == nil {
 		t.Fatal("expected error for future examination date, got nil")
 	}
-	if _, exists := valErr["tanggal_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["tanggal_pemeriksaan"]; !exists {
 		t.Error("expected validation error on 'tanggal_pemeriksaan'")
 	}
 
@@ -481,12 +489,12 @@ func TestSimpanPemeriksaan_WaktuSebelumRegistrasi(t *testing.T) {
 		t.Fatal("expected error when examination time is before registration time, got nil")
 	}
 
-	valErr, ok := err.(apperror.ValidationError)
+	valErr, ok := err.(*apperror.ValidationError)
 	if !ok {
 		t.Fatalf("expected apperror.ValidationError, got %T", err)
 	}
 
-	if _, exists := valErr["tanggal_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["tanggal_pemeriksaan"]; !exists {
 		t.Error("expected validation error on 'tanggal_pemeriksaan'")
 	}
 }
@@ -556,12 +564,12 @@ func TestSimpanPemeriksaan_DuplicateEntry(t *testing.T) {
 		t.Fatal("expected validation error for duplicate entry, got nil")
 	}
 
-	valErr, ok := err.(apperror.ValidationError)
+	valErr, ok := err.(*apperror.ValidationError)
 	if !ok {
 		t.Fatalf("expected apperror.ValidationError, got %T", err)
 	}
 
-	if _, exists := valErr["jam_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["jam_pemeriksaan"]; !exists {
 		t.Error("expected validation error for 'jam_pemeriksaan'")
 	}
 }
@@ -1030,22 +1038,22 @@ func TestUpdatePemeriksaan_ValidationErrors(t *testing.T) {
 		t.Fatal("expected ValidationError, got nil")
 	}
 
-	if _, exists := valErr["tanggal_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["tanggal_pemeriksaan"]; !exists {
 		t.Error("expected error for 'tanggal_pemeriksaan'")
 	}
-	if _, exists := valErr["jam_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["jam_pemeriksaan"]; !exists {
 		t.Error("expected error for 'jam_pemeriksaan'")
 	}
-	if _, exists := valErr["kesadaran"]; !exists {
+	if _, exists := valErr.Fields["kesadaran"]; !exists {
 		t.Error("expected error for 'kesadaran'")
 	}
-	if _, exists := valErr["suhu_tubuh"]; !exists {
+	if _, exists := valErr.Fields["suhu_tubuh"]; !exists {
 		t.Error("expected error for 'suhu_tubuh'")
 	}
-	if _, exists := valErr["tensi"]; !exists {
+	if _, exists := valErr.Fields["tensi"]; !exists {
 		t.Error("expected error for 'tensi'")
 	}
-	if _, exists := valErr["keluhan"]; !exists {
+	if _, exists := valErr.Fields["keluhan"]; !exists {
 		t.Error("expected error for 'keluhan'")
 	}
 }
@@ -1101,12 +1109,12 @@ func TestUpdatePemeriksaan_WaktuSebelumRegistrasi(t *testing.T) {
 		t.Fatal("expected ValidationError for time before registration, got nil")
 	}
 
-	valErr, ok := err.(apperror.ValidationError)
+	valErr, ok := err.(*apperror.ValidationError)
 	if !ok {
 		t.Fatalf("expected apperror.ValidationError, got %T", err)
 	}
 
-	if _, exists := valErr["tanggal_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["tanggal_pemeriksaan"]; !exists {
 		t.Error("expected error for 'tanggal_pemeriksaan' when before registration time")
 	}
 }
@@ -1159,12 +1167,12 @@ func TestUpdatePemeriksaan_DuplicateEntry(t *testing.T) {
 		t.Fatal("expected ValidationError for duplicate entry, got nil")
 	}
 
-	valErr, ok := err.(apperror.ValidationError)
+	valErr, ok := err.(*apperror.ValidationError)
 	if !ok {
 		t.Fatalf("expected apperror.ValidationError, got %T", err)
 	}
 
-	if _, exists := valErr["jam_pemeriksaan"]; !exists {
+	if _, exists := valErr.Fields["jam_pemeriksaan"]; !exists {
 		t.Error("expected error for 'jam_pemeriksaan' on duplicate entry")
 	}
 }
@@ -1582,8 +1590,8 @@ func TestPemeriksaan_PostCheckoutRanapAndWaktuKeluarCap(t *testing.T) {
 		svc := pemeriksaan.NewService(&mockRepository{}, rj, ri, 48, logger.New())
 
 		_, err := svc.SimpanPemeriksaan(context.Background(), "DK001", shared.StatusLanjutRawatInap, makeReq(inputAfter))
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["tanggal_pemeriksaan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["tanggal_pemeriksaan"] == "" {
 			t.Fatalf("expected ValidationError on tanggal_pemeriksaan when input > checkout, got %v", err)
 		}
 	})
@@ -1681,7 +1689,7 @@ func TestKesadaran_EnumSchemaParityAndModelValidation(t *testing.T) {
 			}
 			reqSimpan.Sanitize()
 			errsRalan := reqSimpan.ValidateForStatus(shared.StatusLanjutRawatJalan)
-			if errsRalan == nil || errsRalan["kesadaran"] == "" {
+			if errsRalan == nil || errsRalan.Fields["kesadaran"] == "" {
 				t.Fatalf("expected ValidationError on kesadaran for ralan %q, got %v", k, errsRalan)
 			}
 
@@ -1816,6 +1824,130 @@ func TestPemeriksaan_Bug35_PutPreservesTimestampAndPostAutoClampsPostKRS(t *test
 		}
 		if res.TanggalPemeriksaan != checkout.Format("2006-01-02") || res.JamPemeriksaan != checkout.Format("15:04:05") {
 			t.Fatalf("expected returned detail to match clamped timestamp, got %s %s", res.TanggalPemeriksaan, res.JamPemeriksaan)
+		}
+	})
+}
+
+func TestPemeriksaan_MaxEditRalan24JamDanOtorisasiDokterDanDeduplikasi(t *testing.T) {
+	now := time.Now()
+	makeReq := func(ts time.Time) pemeriksaan.SimpanPemeriksaanRequest {
+		return pemeriksaan.SimpanPemeriksaanRequest{
+			NoRawat: "2026/11/20/000010",
+			DataPemeriksaan: pemeriksaan.DataPemeriksaan{
+				TanggalPemeriksaan:  ts.Format("2006-01-02"),
+				JamPemeriksaan:      ts.Format("15:04:05"),
+				Kesadaran:           pemeriksaan.KesadaranComposMentis,
+				Keluhan:             "Demam",
+				Pemeriksaan:         "Normal",
+				Penilaian:           "Febris",
+				RencanaTindakLanjut: "Kontrol",
+				Instruksi:           "Istirahat",
+				Evaluasi:            "Baik",
+			},
+		}
+	}
+
+	t.Run("Ralan > 24 jam (mis. 26 jam) ditolak 403 default, lalu bisa disesuaikan via SetMaxEditRalanJam", func(t *testing.T) {
+		reg26h := now.Add(-26 * time.Hour)
+		rj := &mockRawatJalanService{
+			getWaktuRegistrasiFunc: func(ctx context.Context, noRawat string) (string, string, bool, error) {
+				return reg26h.Format("2006-01-02"), reg26h.Format("15:04:05"), true, nil
+			},
+		}
+		repo := &mockRepository{
+			detailPemeriksaanFunc: func(ctx context.Context, id pemeriksaan.IdPemeriksaan, statusLanjut shared.StatusLanjut) (*pemeriksaan.Pemeriksaan, error) {
+				return &pemeriksaan.Pemeriksaan{NoRawat: id.NoRawat, StatusLanjut: statusLanjut}, nil
+			},
+		}
+		svc := pemeriksaan.NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+
+		_, err := svc.SimpanPemeriksaan(context.Background(), "DK001", shared.StatusLanjutRawatJalan, makeReq(now.Add(-1*time.Hour)))
+		var fErr *apperror.ForbiddenError
+		if !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for ralan 26h > 24h, got %T (%v)", err, err)
+		}
+
+		svc.SetMaxEditRalanJam(30)
+		if _, err := svc.SimpanPemeriksaan(context.Background(), "DK001", shared.StatusLanjutRawatJalan, makeReq(now.Add(-1*time.Hour))); err != nil {
+			t.Fatalf("expected allowed after SetMaxEditRalanJam(30), got %v", err)
+		}
+	})
+
+	t.Run("Ranap pasca-pulang 30 jam tetap diizinkan karena batas Ranap 48 jam", func(t *testing.T) {
+		reg := now.Add(-72 * time.Hour)
+		checkout30h := now.Add(-30 * time.Hour)
+		rj := &mockRawatJalanService{
+			getWaktuRegistrasiFunc: func(ctx context.Context, noRawat string) (string, string, bool, error) {
+				return reg.Format("2006-01-02"), reg.Format("15:04:05"), true, nil
+			},
+		}
+		ri := &mockRawatInapService{
+			cekStatusKamarInapFunc: func(ctx context.Context, noRawat string) (bool, bool, error) {
+				return false, true, nil
+			},
+			getWaktuKeluarTerakhirFunc: func(ctx context.Context, noRawat string) (string, string, error) {
+				return checkout30h.Format("2006-01-02"), checkout30h.Format("15:04:05"), nil
+			},
+		}
+		repo := &mockRepository{
+			detailPemeriksaanFunc: func(ctx context.Context, id pemeriksaan.IdPemeriksaan, statusLanjut shared.StatusLanjut) (*pemeriksaan.Pemeriksaan, error) {
+				return &pemeriksaan.Pemeriksaan{NoRawat: id.NoRawat, StatusLanjut: statusLanjut}, nil
+			},
+		}
+		svc := pemeriksaan.NewService(repo, rj, ri, 48, logger.New())
+		if _, err := svc.SimpanPemeriksaan(context.Background(), "DK001", shared.StatusLanjutRawatInap, makeReq(checkout30h.Add(-1*time.Hour))); err != nil {
+			t.Fatalf("expected ranap 30h post-checkout allowed within 48h, got %v", err)
+		}
+	})
+
+	t.Run("SimpanPemeriksaan Ralan menolak 403 bila dokter bukan DPJP/konsulen", func(t *testing.T) {
+		reg := now.Add(-1 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: reg.Format("2006-01-02"),
+					JamRegistrasi:     reg.Format("15:04:05"),
+					KodeDokter:        "DK_DPJP",
+					StatusPemeriksaan: "Belum",
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+		svc := pemeriksaan.NewService(&mockRepository{}, rj, &mockRawatInapService{}, 48, logger.New())
+		_, err := svc.SimpanPemeriksaan(context.Background(), "DK_LAIN", shared.StatusLanjutRawatJalan, makeReq(now))
+		var fErr *apperror.ForbiddenError
+		if !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for unauthorized ralan doctor, got %T (%v)", err, err)
+		}
+	})
+
+	t.Run("DaftarPemeriksaanByRM melakukan deduplikasi listNoRawat", func(t *testing.T) {
+		var received []string
+		repo := &mockRepository{
+			daftarPemeriksaanFunc: func(ctx context.Context, listNoRawat []string, statusLanjut shared.StatusLanjut, filter pemeriksaan.FilterDaftarPemeriksaan) ([]pemeriksaan.Pemeriksaan, int, error) {
+				received = listNoRawat
+				return []pemeriksaan.Pemeriksaan{}, 0, nil
+			},
+		}
+		rj := &mockRawatJalanService{
+			riwayatKunjunganPasienFunc: func(ctx context.Context, noRM string) ([]rawatjalan.KunjunganRawatJalan, error) {
+				return []rawatjalan.KunjunganRawatJalan{
+					{NoRawat: "2026/01/01/000001"},
+					{NoRawat: "2026/01/01/000001"},
+					{NoRawat: " 2026/01/02/000002 "},
+					{NoRawat: ""},
+				}, nil
+			},
+		}
+		svc := pemeriksaan.NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		_, _, err := svc.DaftarPemeriksaanByRM(context.Background(), "000123", shared.StatusLanjutRawatJalan, pemeriksaan.FilterDaftarPemeriksaan{Page: 1, Limit: 20})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(received) != 2 || received[0] != "2026/01/01/000001" || received[1] != "2026/01/02/000002" {
+			t.Fatalf("expected deduplicated listNoRawat, got %v", received)
 		}
 	})
 }

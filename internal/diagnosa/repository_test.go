@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
+
 	"erm-dokter/internal/shared"
 )
 
@@ -373,6 +375,123 @@ func TestRepository_PrioritasAutoShiftAndFullReorder(t *testing.T) {
 		got := store.snapshot("diagnosa_pasien")
 		if got[0].kode != "C03" || got[0].prioritas != 1 || got[1].kode != "A01" || got[1].prioritas != 2 || got[2].kode != "B02" || got[2].prioritas != 3 {
 			t.Fatalf("unexpected final order: %+v", got)
+		}
+	})
+}
+
+type captureQueryDriver struct {
+	mu      sync.Mutex
+	queries []string
+	args    [][]driver.NamedValue
+}
+
+func (d *captureQueryDriver) Open(_ string) (driver.Conn, error) { return d, nil }
+func (d *captureQueryDriver) Prepare(_ string) (driver.Stmt, error) {
+	return nil, driver.ErrSkip
+}
+func (d *captureQueryDriver) Close() error              { return nil }
+func (d *captureQueryDriver) Begin() (driver.Tx, error) { return nil, driver.ErrSkip }
+func (d *captureQueryDriver) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	d.mu.Lock()
+	d.queries = append(d.queries, query)
+	d.args = append(d.args, append([]driver.NamedValue(nil), args...))
+	d.mu.Unlock()
+	return &memDiagRows{cols: []string{"exists"}, data: [][]driver.Value{{int64(1)}}}, nil
+}
+
+func TestRepository_CekRiwayatPenyakit_CrossStatusSQL(t *testing.T) {
+	drv := &captureQueryDriver{}
+	name := fmt.Sprintf("diagnosa_cap_%d", diagDriverSeq.Add(1))
+	sql.Register(name, drv)
+	db, err := sql.Open(name, "")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	repo := NewRepository(db)
+	exists, err := repo.CekRiwayatPenyakit(context.Background(), []string{"2026/01/01/000001", "2026/02/01/000002"}, "E11.9")
+	if err != nil || !exists {
+		t.Fatalf("expected exists=true without error, got exists=%v err=%v", exists, err)
+	}
+	if len(drv.queries) != 1 {
+		t.Fatalf("expected 1 query, got %d", len(drv.queries))
+	}
+	if strings.Contains(strings.ToLower(drv.queries[0]), "status =") {
+		t.Fatalf("expected CekRiwayatPenyakit query without status filter, got: %s", drv.queries[0])
+	}
+	if len(drv.args[0]) != 3 {
+		t.Fatalf("expected 3 args (2 no_rawat + kd_penyakit), got %d", len(drv.args[0]))
+	}
+}
+
+func TestRepository_RetryOnDeadlock1213AndDuplicate1062AndCountActiveRows(t *testing.T) {
+	t.Run("runTxWithRetry retries MySQL 1213 deadlock and succeeds within max 3 attempts", func(t *testing.T) {
+		attempts := 0
+		err := runTxWithRetry(context.Background(), func() error {
+			attempts++
+			if attempts < 3 {
+				return &mysqlDriver.MySQLError{Number: 1213, Message: "Deadlock found when trying to get lock"}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("expected success on 3rd attempt, got %v", err)
+		}
+		if attempts != 3 {
+			t.Fatalf("expected 3 attempts, got %d", attempts)
+		}
+	})
+
+	t.Run("runTxWithRetry retries MySQL 1062 up to 3 attempts and returns last error", func(t *testing.T) {
+		attempts := 0
+		err := runTxWithRetry(context.Background(), func() error {
+			attempts++
+			return &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry"}
+		})
+		if err == nil {
+			t.Fatal("expected error after exhausting retries")
+		}
+		if attempts != maxRetryTxAttempts {
+			t.Fatalf("expected %d attempts, got %d", maxRetryTxAttempts, attempts)
+		}
+	})
+
+	t.Run("runTxWithRetry does not retry non-retryable errors", func(t *testing.T) {
+		attempts := 0
+		err := runTxWithRetry(context.Background(), func() error {
+			attempts++
+			return ErrDuplikasiKode
+		})
+		if !errors.Is(err, ErrDuplikasiKode) {
+			t.Fatalf("expected ErrDuplikasiKode, got %v", err)
+		}
+		if attempts != 1 {
+			t.Fatalf("expected 1 attempt for non-retryable error, got %d", attempts)
+		}
+	})
+
+	t.Run("CountDiagnosa and CountProsedur use SELECT COUNT(*)", func(t *testing.T) {
+		drv := &captureQueryDriver{}
+		name := fmt.Sprintf("diagnosa_cnt_%d", diagDriverSeq.Add(1))
+		sql.Register(name, drv)
+		db, err := sql.Open(name, "")
+		if err != nil {
+			t.Fatalf("open db: %v", err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+
+		repo := NewRepository(db)
+		cDiag, err := repo.CountDiagnosa(context.Background(), "2026/01/01/000001", shared.StatusLanjutRawatJalan)
+		if err != nil || cDiag != 1 {
+			t.Fatalf("expected count 1, got %d err=%v", cDiag, err)
+		}
+		cPros, err := repo.CountProsedur(context.Background(), "2026/01/01/000001", shared.StatusLanjutRawatJalan)
+		if err != nil || cPros != 1 {
+			t.Fatalf("expected count 1, got %d err=%v", cPros, err)
+		}
+		if !strings.Contains(drv.queries[0], "COUNT(*)") || !strings.Contains(drv.queries[1], "COUNT(*)") {
+			t.Fatalf("expected COUNT(*) queries, got %v", drv.queries)
 		}
 	})
 }

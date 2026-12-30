@@ -20,6 +20,7 @@ func provideResep(
 	obatSvc obat.Service,
 ) *resep.Handler {
 	repo := resep.NewRepository(db)
-	svc := resep.NewService(repo, rawatJalanSvc, rawatInapSvc, obatSvc, cfg.MaxEditRekamMedisJam, log, cfg.KodePenjaminKunciBayar...)
+	svc := resep.NewService(repo, rawatJalanSvc, rawatInapSvc, obatSvc, resolveMaxEditRanapJam(cfg), log, cfg.KodePenjaminKunciBayar...)
+	svc.SetMaxEditRalanJam(resolveMaxEditRalanJam(cfg))
 	return resep.NewHandler(svc, cfg.EncryptionKey)
 }

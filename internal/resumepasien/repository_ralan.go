@@ -38,7 +38,7 @@ const selectResumePasienRalan = `
 		rp.kondisi_pulang,
 		COALESCE(rp.obat_pulang, '') AS obat_pulang
 	FROM resume_pasien rp
-	INNER JOIN dokter d ON d.kd_dokter = rp.kd_dokter
+	LEFT JOIN dokter d ON d.kd_dokter = rp.kd_dokter
 `
 
 func scanResumePasienRalan(scanner interface{ Scan(dest ...any) error }) (*ResumePasienRalan, error) {
@@ -96,7 +96,7 @@ func (r *repository) RiwayatResumePasienRalanByNoRM(ctx context.Context, noRM st
 	}
 	defer rows.Close()
 
-	var list []ResumePasienRalan
+	list := make([]ResumePasienRalan, 0)
 	for rows.Next() {
 		item, err := scanResumePasienRalan(rows)
 		if err != nil {

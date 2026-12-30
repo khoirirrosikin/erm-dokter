@@ -37,3 +37,7 @@ k6-script.js
 
 # AI Agent internal instructions
 AGENTS.md
+
+# Database dumps & internal audit reports
+*.sql
+audit.md

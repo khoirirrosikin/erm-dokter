@@ -108,7 +108,7 @@ func TestRepository_DateFormattingOnLabQueries(t *testing.T) {
 		assertDateFormatSQL(t, capturedSelect, "COALESCE(DATE_FORMAT(pl.tgl_periksa, '%Y-%m-%d'), '') AS tgl_periksa")
 
 		capturedSelect = ""
-		_, err := repo.DetailHasilLabPK(ctx, "2026/09/04/000001", "J01", "2026-09-04", "10:00:00")
+		_, err := repo.DetailHasilLabPK(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan, "J01", "2026-09-04", "10:00:00")
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("expected sql.ErrNoRows, got %v", err)
 		}
@@ -136,7 +136,7 @@ func TestRepository_DateFormattingOnLabQueries(t *testing.T) {
 		assertDateFormatSQL(t, capturedSelect, "COALESCE(DATE_FORMAT(pl.tgl_periksa, '%Y-%m-%d'), '') AS tgl_periksa")
 
 		capturedSelect = ""
-		_, err := repo.DetailHasilLabPA(ctx, "2026/09/04/000001", "J01", "2026-09-04", "10:00:00")
+		_, err := repo.DetailHasilLabPA(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan, "J01", "2026-09-04", "10:00:00")
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("expected sql.ErrNoRows, got %v", err)
 		}
@@ -164,7 +164,7 @@ func TestRepository_DateFormattingOnLabQueries(t *testing.T) {
 		assertDateFormatSQL(t, capturedSelect, "COALESCE(DATE_FORMAT(pl.tgl_periksa, '%Y-%m-%d'), '') AS tgl_periksa")
 
 		capturedSelect = ""
-		_, err := repo.DetailHasilLabMB(ctx, "2026/09/04/000001", "J01", "2026-09-04", "10:00:00")
+		_, err := repo.DetailHasilLabMB(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan, "J01", "2026-09-04", "10:00:00")
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("expected sql.ErrNoRows, got %v", err)
 		}
@@ -470,7 +470,7 @@ func TestDetailHasilLabMB_LoadsDetailPK(t *testing.T) {
 		db.SetMaxOpenConns(1)
 
 		repo := NewRepository(db)
-		item, err := repo.DetailHasilLabMB(context.Background(), "2026/09/04/000001", "MB010", "2026-09-04", "14:30:00")
+		item, err := repo.DetailHasilLabMB(context.Background(), "2026/09/04/000001", shared.StatusLanjutRawatInap, "MB010", "2026-09-04", "14:30:00")
 		if err != nil {
 			t.Fatalf("DetailHasilLabMB unexpected error: %v", err)
 		}
@@ -503,7 +503,7 @@ func TestDetailHasilLabMB_LoadsDetailPK(t *testing.T) {
 		})
 
 		repo := NewRepository(db)
-		_, err := repo.DetailHasilLabMB(context.Background(), "2026/09/04/000001", "MB010", "2026-09-04", "14:30:00")
+		_, err := repo.DetailHasilLabMB(context.Background(), "2026/09/04/000001", shared.StatusLanjutRawatInap, "MB010", "2026-09-04", "14:30:00")
 		if !errors.Is(err, wantErr) {
 			t.Fatalf("expected %v, got %v", wantErr, err)
 		}
@@ -809,5 +809,272 @@ func TestRepository_UpdateAndHapusLab_AtomicUnlockedGuard(t *testing.T) {
 			t.Fatalf("expected stts_bayar guard without FOR UPDATE, got: %s", q)
 		}
 	}
+}
+
+func TestRepository_PermintaanLabByRM_OutOfRangePageReturnsNonNilSlice(t *testing.T) {
+	ctx := context.Background()
+	filter := FilterRiwayatLab{Page: 5, Limit: 10}
+
+	db := newStubLabDB(t, func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		if strings.Contains(query, "COUNT(") {
+			return []string{"total"}, [][]driver.Value{{int64(2)}}, nil
+		}
+		if strings.Contains(query, "permintaan_labpa") {
+			return []string{
+				"no_permintaan", "no_rawat", "tgl_permintaan", "jam_permintaan",
+				"tgl_sampel", "jam_sampel", "tgl_hasil", "jam_hasil",
+				"dokter_perujuk", "nama_dokter_perujuk", "status", "informasi_tambahan",
+				"diagnosa_klinis", "pengambilan_bahan", "diperoleh_dengan", "lokasi_jaringan",
+				"diawetkan_dengan", "pernah_dilakukan_di", "tanggal_pa_sebelumnya",
+				"nomor_pa_sebelumnya", "diagnosa_pa_sebelumnya",
+			}, nil, nil
+		}
+		return []string{
+			"no_permintaan", "no_rawat", "tgl_permintaan", "jam_permintaan",
+			"tgl_sampel", "jam_sampel", "tgl_hasil", "jam_hasil",
+			"dokter_perujuk", "nama_dokter_perujuk", "status", "informasi_tambahan",
+			"diagnosa_klinis",
+		}, nil, nil
+	})
+	repo := NewRepository(db)
+
+	pkList, pkTotal, err := repo.DaftarPermintaanLabPKByRM(ctx, "000001", shared.StatusLanjutRawatJalan, filter)
+	if err != nil || pkTotal != 2 || pkList == nil || len(pkList) != 0 {
+		t.Fatalf("expected non-nil empty PK list with total=2, got nil=%v len=%d total=%d err=%v", pkList == nil, len(pkList), pkTotal, err)
+	}
+	paList, paTotal, err := repo.DaftarPermintaanLabPAByRM(ctx, "000001", shared.StatusLanjutRawatJalan, filter)
+	if err != nil || paTotal != 2 || paList == nil || len(paList) != 0 {
+		t.Fatalf("expected non-nil empty PA list with total=2, got nil=%v len=%d total=%d err=%v", paList == nil, len(paList), paTotal, err)
+	}
+	mbList, mbTotal, err := repo.DaftarPermintaanLabMBByRM(ctx, "000001", shared.StatusLanjutRawatJalan, filter)
+	if err != nil || mbTotal != 2 || mbList == nil || len(mbList) != 0 {
+		t.Fatalf("expected non-nil empty MB list with total=2, got nil=%v len=%d total=%d err=%v", mbList == nil, len(mbList), mbTotal, err)
+	}
+}
+
+func TestPilihNilaiRujukan_AndDetailPermintaanLabPKMB(t *testing.T) {
+	t.Run("pilihNilaiRujukan memilih LD/LA/PD/PA sesuai gender, usia, dan fallback", func(t *testing.T) {
+		cases := []struct {
+			name                          string
+			jk, tglLahir, tglAcuan        string
+			umurDaftar                    int
+			sttsUmur                      string
+			ld, la, pd, pa, expectedValue string
+		}{
+			{"Laki dewasa", "L", "1990-05-01", "2026-12-28", 36, "Th", "13-17", "11-15", "12-16", "10-14", "13-17"},
+			{"Laki anak via tgl_lahir", "L", "2018-05-01", "2026-12-28", 8, "Th", "13-17", "11-15", "12-16", "10-14", "11-15"},
+			{"Perempuan dewasa", "P", "1995-05-01", "2026-12-28", 31, "Th", "13-17", "11-15", "12-16", "10-14", "12-16"},
+			{"Perempuan anak via sttsumur Bl (tgl_lahir kosong)", "P", "0000-00-00", "2026-12-28", 6, "Bl", "13-17", "11-15", "12-16", "10-14", "10-14"},
+			{"Perempuan anak fallback ke PD jika PA kosong", "P", "2020-01-01", "2026-12-28", 6, "Th", "13-17", "", "12-16", "", "12-16"},
+			{"Perempuan dewasa fallback ke LD jika PD kosong", "P", "1990-01-01", "2026-12-28", 36, "Th", "70-110", "", "", "", "70-110"},
+			{"Semua kolom kosong mengembalikan string kosong", "P", "1990-01-01", "2026-12-28", 36, "Th", "", "", "", "", ""},
+		}
+		for _, tc := range cases {
+			got := pilihNilaiRujukan(tc.jk, tc.tglLahir, tc.tglAcuan, tc.umurDaftar, tc.sttsUmur, tc.ld, tc.la, tc.pd, tc.pa)
+			if got != tc.expectedValue {
+				t.Errorf("%s: expected %q, got %q", tc.name, tc.expectedValue, got)
+			}
+		}
+	})
+
+	t.Run("DetailPermintaanLabPK dan MB memilih nilai_rujukan sesuai pasien", func(t *testing.T) {
+		ctx := context.Background()
+		headerCols := []string{
+			"no_permintaan", "no_rawat", "tgl_permintaan", "jam_permintaan",
+			"tgl_sampel", "jam_sampel", "tgl_hasil", "jam_hasil",
+			"dokter_perujuk", "nama_dokter_perujuk", "status", "informasi_tambahan",
+			"diagnosa_klinis",
+		}
+		detailCols := []string{
+			"kode_tindakan", "nama_tindakan", "status_bayar", "id_template",
+			"nama_pemeriksaan", "satuan", "nilai_rujukan_ld", "nilai_rujukan_la",
+			"nilai_rujukan_pd", "nilai_rujukan_pa", "jk", "tgl_lahir",
+			"umurdaftar", "sttsumur", "status_bayar_template",
+		}
+
+		db := newStubLabDB(t, func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			if strings.Contains(query, "FROM permintaan_pemeriksaan_lab") {
+				return detailCols, [][]driver.Value{
+					{
+						"LAB01", "Darah Rutin", "Belum", int64(10),
+						"Hemoglobin", "g/dL", "13-17", "11-15",
+						"12-16", "10-14", "P", "1995-03-10",
+						int64(31), "Th", "Belum",
+					},
+				}, nil
+			}
+			return headerCols, [][]driver.Value{
+				{
+					"PK202612280001", "2026/12/28/000001", "2026-12-28", "09:00:00",
+					"", "00:00:00", "", "00:00:00",
+					"DR01", "dr. Budi", "ralan", "-", "Anemia",
+				},
+			}, nil
+		})
+		repo := NewRepository(db)
+
+		detailPK, err := repo.DetailPermintaanLabPK(ctx, "PK202612280001")
+		if err != nil {
+			t.Fatalf("DetailPermintaanLabPK unexpected error: %v", err)
+		}
+		if len(detailPK.Pemeriksaan) != 1 || len(detailPK.Pemeriksaan[0].DetailTemplate) != 1 {
+			t.Fatalf("unexpected PK detail structure: %+v", detailPK)
+		}
+		if got := detailPK.Pemeriksaan[0].DetailTemplate[0].NilaiRujukan; got != "12-16" {
+			t.Fatalf("expected PK NilaiRujukan '12-16' (PD), got %q", got)
+		}
+
+		detailMB, err := repo.DetailPermintaanLabMB(ctx, "MB202612280001")
+		if err != nil {
+			t.Fatalf("DetailPermintaanLabMB unexpected error: %v", err)
+		}
+		if len(detailMB.Pemeriksaan) != 1 || len(detailMB.Pemeriksaan[0].DetailTemplate) != 1 {
+			t.Fatalf("unexpected MB detail structure: %+v", detailMB)
+		}
+		if got := detailMB.Pemeriksaan[0].DetailTemplate[0].NilaiRujukan; got != "12-16" {
+			t.Fatalf("expected MB NilaiRujukan '12-16' (PD), got %q", got)
+		}
+	})
+}
+
+func TestRepository_Laboratorium_Batch4(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("GetTemplateIDsByTindakan mengembalikan id_template terurut urut ASC, id_template ASC", func(t *testing.T) {
+		var capturedSQL string
+		db := newStubLabDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			capturedSQL = query
+			return []string{"kd_jenis_prw", "id_template"}, [][]driver.Value{
+				{"LAB01", int64(101)},
+				{"LAB01", int64(102)},
+			}, nil
+		})
+		repo := NewRepository(db)
+		res, err := repo.GetTemplateIDsByTindakan(ctx, []string{"LAB01", "MB_NO_TMPL"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(capturedSQL, "ORDER BY kd_jenis_prw ASC, urut ASC, id_template ASC") {
+			t.Fatalf("expected ordering by urut ASC, id_template ASC, got: %s", capturedSQL)
+		}
+		if len(res["LAB01"]) != 2 || res["LAB01"][0] != 101 || res["LAB01"][1] != 102 {
+			t.Fatalf("expected [101 102] for LAB01, got %v", res["LAB01"])
+		}
+		if len(res["MB_NO_TMPL"]) != 0 {
+			t.Fatalf("expected 0 templates for MB_NO_TMPL, got %v", res["MB_NO_TMPL"])
+		}
+	})
+
+	t.Run("DetailHasilLab PK/PA/MB memfilter AND pl.status = ? dan menormalisasi kolom status", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			call   func(repo Repository) error
+			status string
+		}{
+			{
+				name: "PK Ralan",
+				call: func(repo Repository) error {
+					_, err := repo.DetailHasilLabPK(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan, "J01", "2026-09-04", "10:00:00")
+					return err
+				},
+				status: "Ralan",
+			},
+			{
+				name: "PA Ranap",
+				call: func(repo Repository) error {
+					_, err := repo.DetailHasilLabPA(ctx, "2026/09/04/000001", shared.StatusLanjutRawatInap, "PA01", "2026-09-04", "10:00:00")
+					return err
+				},
+				status: "Ranap",
+			},
+			{
+				name: "MB Ralan",
+				call: func(repo Repository) error {
+					_, err := repo.DetailHasilLabMB(ctx, "2026/09/04/000001", shared.StatusLanjutRawatJalan, "MB01", "2026-09-04", "10:00:00")
+					return err
+				},
+				status: "Ralan",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var capturedSQL string
+				var capturedArgs []driver.NamedValue
+				db := newStubLabDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+					capturedSQL = query
+					capturedArgs = args
+					return []string{
+						"no_rawat", "kode_tindakan", "nama_tindakan", "kategori", "status",
+						"tgl_periksa", "jam_periksa", "kd_dokter_perujuk", "nm_dokter_perujuk",
+						"kd_dokter_pj", "nm_dokter_pj", "nip_petugas", "nama_petugas",
+					}, nil, nil
+				})
+				repo := NewRepository(db)
+				err := tc.call(repo)
+				if !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("expected sql.ErrNoRows, got %v", err)
+				}
+				if !strings.Contains(capturedSQL, "AND pl.status = ?") {
+					t.Errorf("expected AND pl.status = ? in SQL: %s", capturedSQL)
+				}
+				if !strings.Contains(capturedSQL, "WHEN LOWER(COALESCE(pl.status, '')) = 'ralan' THEN 'Ralan'") {
+					t.Errorf("expected normalized status CASE in SQL: %s", capturedSQL)
+				}
+				if len(capturedArgs) != 5 || capturedArgs[4].Value != tc.status {
+					t.Errorf("expected 5th arg %q, got %+v", tc.status, capturedArgs)
+				}
+			})
+		}
+	})
+
+	t.Run("SimpanPermintaanLabPA menyimpan string kosong '' bukan NULL untuk field teks opsional dan '0000-00-00' untuk tanggal PA kosong", func(t *testing.T) {
+		var capturedInsertArgs []driver.NamedValue
+		drv := &labTxDriver{
+			queryFn: func(_ int, _ string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+				return []string{"max_seq"}, [][]driver.Value{{int64(0)}}, nil
+			},
+			execFn: func(_ int, query string, args []driver.NamedValue) error {
+				if strings.Contains(query, "INSERT INTO permintaan_labpa") {
+					capturedInsertArgs = append([]driver.NamedValue(nil), args...)
+				}
+				return nil
+			},
+		}
+		db := sql.OpenDB(drv)
+		defer db.Close()
+
+		repo := NewRepository(db)
+		req := SimpanPermintaanLabPARequest{
+			PermintaanLabHeaderRequest: PermintaanLabHeaderRequest{
+				NoRawat:           "2026/09/04/000001",
+				TanggalPermintaan: "2026-09-04",
+				JamPermintaan:     "09:00:00",
+				DiagnosaKlinis:    "Tumor",
+				InformasiTambahan: "-",
+			},
+			DataKlinisJaringanPA: DataKlinisJaringanPA{},
+		}
+		_, err := repo.SimpanPermintaanLabPA(ctx, req.NoRawat, "DR01", shared.StatusLanjutRawatJalan, req, []string{"PA01"})
+		if err != nil {
+			t.Fatalf("SimpanPermintaanLabPA unexpected error: %v", err)
+		}
+		if len(capturedInsertArgs) != 16 {
+			t.Fatalf("expected 16 args for permintaan_labpa insert, got %d", len(capturedInsertArgs))
+		}
+		// args[8]=pengambilan_bahan, [9..12]=text, [13]=tanggal_pa_sebelumnya, [14..15]=text
+		if capturedInsertArgs[8].Value != "2026-09-04" {
+			t.Errorf("expected pengambilan_bahan fallback to '2026-09-04', got %#v", capturedInsertArgs[8].Value)
+		}
+		for _, idx := range []int{9, 10, 11, 12, 14, 15} {
+			v, ok := capturedInsertArgs[idx].Value.(string)
+			if !ok || v != "" {
+				t.Errorf("arg[%d] expected empty string '' (not nil) for Java Khanza compatibility, got %#v", idx, capturedInsertArgs[idx].Value)
+			}
+		}
+		if capturedInsertArgs[13].Value != "0000-00-00" {
+			t.Errorf("expected tanggal_pa_sebelumnya '0000-00-00', got %#v", capturedInsertArgs[13].Value)
+		}
+	})
 }
 

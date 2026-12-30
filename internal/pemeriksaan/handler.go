@@ -218,14 +218,14 @@ func (h *Handler) SimpanPemeriksaan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("ID pemeriksaan tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.ValidateForStatus(status); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat pada data pemeriksaan tidak sesuai dengan ID kunjungan"))
 		return
 	}
 

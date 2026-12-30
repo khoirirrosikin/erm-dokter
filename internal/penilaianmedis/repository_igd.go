@@ -48,7 +48,7 @@ const selectPenilaianMedisIGD = `
 		COALESCE(pmr.diagnosis, '') AS diagnosis,
 		COALESCE(pmr.tata, '') AS tata
 	FROM penilaian_medis_igd pmr
-	INNER JOIN dokter d ON d.kd_dokter = pmr.kd_dokter
+	LEFT JOIN dokter d ON d.kd_dokter = pmr.kd_dokter
 `
 
 func scanPenilaianMedisIGD(scanner interface{ Scan(dest ...any) error }) (*PenilaianMedisIGD, error) {

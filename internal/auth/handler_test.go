@@ -103,7 +103,7 @@ func TestAuthHandler_Login_ValidationAndWrongPassword(t *testing.T) {
 		}
 	})
 
-	t.Run("Invalid JSON Payload with Password Masking", func(t *testing.T) {
+	t.Run("Invalid JSON Payload Does Not Leak Password Or Raw Body", func(t *testing.T) {
 		rawBody := `{"username":"DR01","password":"supersecretpassword",}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader([]byte(rawBody)))
 		rr := httptest.NewRecorder()
@@ -114,12 +114,25 @@ func TestAuthHandler_Login_ValidationAndWrongPassword(t *testing.T) {
 			t.Errorf("Expected status 400 for invalid json, got %d", rr.Code)
 		}
 
-		errDetail := rr.Header().Get("X-Error-Detail")
-		if strings.Contains(errDetail, "supersecretpassword") {
-			t.Errorf("Password was NOT masked in error detail! Got: %s", errDetail)
+		var resp struct {
+			Success bool   `json:"success"`
+			Message string `json:"message"`
 		}
-		if !strings.Contains(errDetail, `"password":"***"`) {
-			t.Errorf("Expected masked password in error detail, got: %s", errDetail)
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("Failed to unmarshal error response: %v", err)
+		}
+		if resp.Success || resp.Message != "Format data login tidak valid" {
+			t.Errorf("Unexpected 400 error response: %+v", resp)
+		}
+
+		errDetail := rr.Header().Get("X-Error-Detail")
+		for _, forbidden := range []string{"supersecretpassword", "DR01", `"password"`, rawBody, "(payload:"} {
+			if strings.Contains(errDetail, forbidden) {
+				t.Errorf("Raw body or sensitive value %q leaked in error detail! Got: %s", forbidden, errDetail)
+			}
+		}
+		if !strings.Contains(errDetail, "syntax error pada offset") {
+			t.Errorf("Expected sanitized JSON syntax error with offset in error detail, got: %s", errDetail)
 		}
 	})
 

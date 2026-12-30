@@ -1,6 +1,7 @@
 package formatter_test
 
 import (
+	"math"
 	"testing"
 
 	"erm-dokter/internal/shared/formatter"
@@ -22,6 +23,14 @@ func TestFormatHarga(t *testing.T) {
 		{"1500.00", "Rp 1.500,00"},
 		{"15000", "Rp 15.000,00"},
 		{-5000, "-Rp 5.000,00"},
+		{math.NaN(), ""},
+		{math.Inf(1), ""},
+		{math.Inf(-1), ""},
+		{float32(math.NaN()), ""},
+		{float32(math.Inf(1)), ""},
+		{"NaN", ""},
+		{"Inf", ""},
+		{"-Inf", ""},
 	}
 
 	for _, tc := range tests {

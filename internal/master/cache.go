@@ -83,12 +83,13 @@ func (c *ICDCache) SearchICD10(filter FilterMasterICD) ([]ICD10, int) {
 		return nil, 0
 	}
 
-	if filter.Keyword == "" {
+	keyword := strings.TrimSpace(filter.Keyword)
+	if keyword == "" {
 		total := len(snap.icd10List)
 		return paginateSlice(snap.icd10List, filter.Offset(), filter.Limit), total
 	}
 
-	kwLower := strings.ToLower(filter.Keyword)
+	kwLower := strings.ToLower(keyword)
 	matched := make([]ICD10, 0, 64)
 	for _, item := range snap.icd10List {
 		if strings.Contains(strings.ToLower(item.Kode), kwLower) || strings.Contains(strings.ToLower(item.Nama), kwLower) {
@@ -106,12 +107,13 @@ func (c *ICDCache) SearchICD9(filter FilterMasterICD) ([]ICD9, int) {
 		return nil, 0
 	}
 
-	if filter.Keyword == "" {
+	keyword := strings.TrimSpace(filter.Keyword)
+	if keyword == "" {
 		total := len(snap.icd9List)
 		return paginateSlice(snap.icd9List, filter.Offset(), filter.Limit), total
 	}
 
-	kwLower := strings.ToLower(filter.Keyword)
+	kwLower := strings.ToLower(keyword)
 	matched := make([]ICD9, 0, 64)
 	for _, item := range snap.icd9List {
 		if strings.Contains(strings.ToLower(item.Kode), kwLower) || strings.Contains(strings.ToLower(item.Nama), kwLower) {
@@ -161,13 +163,13 @@ func (c *ICDCache) Counts() (int, int) {
 
 func paginateSlice[T any](items []T, offset, limit int) []T {
 	total := len(items)
-	if offset >= total {
+	if offset < 0 || offset >= total || limit <= 0 {
 		return []T{}
 	}
-	end := offset + limit
-	if end > total {
-		end = total
+	if limit > total-offset {
+		limit = total - offset
 	}
+	end := offset + limit
 	result := make([]T, end-offset)
 	copy(result, items[offset:end])
 	return result

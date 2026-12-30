@@ -378,3 +378,63 @@ func TestLoggingMiddlewareWithOptions_ContextualRefsAndHygiene(t *testing.T) {
 		}
 	})
 }
+
+func TestLoggingMiddleware_RedactsSensitiveQueryParams(t *testing.T) {
+	var buf bytes.Buffer
+	testLogger := logger.NewWithOptions(&buf, "json", slog.LevelDebug, "erm-dokter")
+
+	handler := middleware.LoggingMiddlewareWithLogger(testLogger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	t.Run("Redacts keyword, nik, no_ktp, no_rkm_medis, nama while preserving non-sensitive params", func(t *testing.T) {
+		buf.Reset()
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/rawat-inap/pasien?page=1&keyword=Pasien%20Dummy&nik=9999000011112222&no_ktp=8888000011112222&no_rkm_medis=009988&nama=Dummy%20Test&limit=20",
+			nil,
+		)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+
+		var parsed map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
+			t.Fatalf("failed to parse JSON log: %v", err)
+		}
+
+		gotQuery, _ := parsed["query"].(string)
+		wantQuery := "page=1&keyword=[REDACTED]&nik=[REDACTED]&no_ktp=[REDACTED]&no_rkm_medis=[REDACTED]&nama=[REDACTED]&limit=20"
+		if gotQuery != wantQuery {
+			t.Errorf("query = %q, want %q", gotQuery, wantQuery)
+		}
+
+		rawLog := buf.String()
+		for _, leaked := range []string{"Pasien", "9999000011112222", "8888000011112222", "009988", "Dummy"} {
+			if strings.Contains(rawLog, leaked) {
+				t.Errorf("sensitive value %q leaked in access log: %s", leaked, rawLog)
+			}
+		}
+	})
+
+	t.Run("Case-insensitive and URL-encoded sensitive keys are also redacted", func(t *testing.T) {
+		buf.Reset()
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/pasien?Keyword=NamaRahasia&NIK=1234567890123456&%6eama=EncodedNama&status=aktif",
+			nil,
+		)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+
+		var parsed map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
+			t.Fatalf("failed to parse JSON log: %v", err)
+		}
+
+		gotQuery, _ := parsed["query"].(string)
+		wantQuery := "Keyword=[REDACTED]&NIK=[REDACTED]&nama=[REDACTED]&status=aktif"
+		if gotQuery != wantQuery {
+			t.Errorf("query = %q, want %q", gotQuery, wantQuery)
+		}
+	})
+}

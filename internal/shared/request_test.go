@@ -62,38 +62,69 @@ func TestDecodeJSON_EmptyBody(t *testing.T) {
 	}
 }
 
-func TestDecodeJSON_MalformedJSON_WithPasswordMasking(t *testing.T) {
-	raw := `{"username":"dokter1","password":"secretpassword",}`
-	req := httptest.NewRequest(http.MethodPost, "/test", bytes.NewReader([]byte(raw)))
-	rr := httptest.NewRecorder()
-	rr.Header().Set("X-Logging-Middleware", "true")
+func TestDecodeJSON_MalformedJSON_DoesNotLogRawPayloadOrPHI(t *testing.T) {
+	t.Run("Syntax error only logs error kind and offset without raw clinical body", func(t *testing.T) {
+		raw := `{"username":"dokter1","password":"secretpassword","keluhan":"Nyeri dada pasien dummy 0000111122223333",}`
+		req := httptest.NewRequest(http.MethodPost, "/test", bytes.NewReader([]byte(raw)))
+		rr := httptest.NewRecorder()
+		rr.Header().Set("X-Logging-Middleware", "true")
 
-	var payload dummyPayload
-	ok := shared.DecodeJSON(rr, req, &payload, "Data login tidak valid")
-	if ok {
-		t.Fatal("expected DecodeJSON to return false for malformed json")
-	}
+		var payload dummyPayload
+		ok := shared.DecodeJSON(rr, req, &payload, "Data login tidak valid")
+		if ok {
+			t.Fatal("expected DecodeJSON to return false for malformed json")
+		}
 
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("expected 400, got %d", rr.Code)
-	}
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("expected 400, got %d", rr.Code)
+		}
 
-	var resp struct {
-		Success bool   `json:"success"`
-		Message string `json:"message"`
-	}
-	_ = json.Unmarshal(rr.Body.Bytes(), &resp)
-	if resp.Message != "Data login tidak valid" {
-		t.Errorf("expected client message 'Data login tidak valid', got '%s'", resp.Message)
-	}
+		var resp struct {
+			Success bool   `json:"success"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+		if resp.Message != "Data login tidak valid" {
+			t.Errorf("expected client message 'Data login tidak valid', got '%s'", resp.Message)
+		}
 
-	errDetail := rr.Header().Get("X-Error-Detail")
-	if strings.Contains(errDetail, "secretpassword") {
-		t.Errorf("password leaked in error detail! Got: %s", errDetail)
-	}
-	if !strings.Contains(errDetail, `"password":"***"`) {
-		t.Errorf("expected masked password in error detail, got: %s", errDetail)
-	}
+		errDetail := rr.Header().Get("X-Error-Detail")
+		for _, forbidden := range []string{"secretpassword", "dokter1", "Nyeri dada", "0000111122223333", "(payload:"} {
+			if strings.Contains(errDetail, forbidden) {
+				t.Errorf("raw payload/PHI %q leaked in error detail: %s", forbidden, errDetail)
+			}
+		}
+		if !strings.Contains(errDetail, "syntax error pada offset") {
+			t.Errorf("expected syntax error and offset in error detail, got: %s", errDetail)
+		}
+	})
+
+	t.Run("Type mismatch logs field and offset without leaking numeric PII value", func(t *testing.T) {
+		type clinicalDummy struct {
+			NIK string `json:"nik"`
+		}
+		raw := `{"nik": 9999888877776666}`
+		req := httptest.NewRequest(http.MethodPost, "/test", bytes.NewReader([]byte(raw)))
+		rr := httptest.NewRecorder()
+		rr.Header().Set("X-Logging-Middleware", "true")
+
+		var payload clinicalDummy
+		ok := shared.DecodeJSON(rr, req, &payload)
+		if ok {
+			t.Fatal("expected DecodeJSON to return false for type mismatch")
+		}
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rr.Code)
+		}
+
+		errDetail := rr.Header().Get("X-Error-Detail")
+		if strings.Contains(errDetail, "9999888877776666") {
+			t.Errorf("numeric PII leaked in error detail: %s", errDetail)
+		}
+		if !strings.Contains(errDetail, `field "nik"`) || !strings.Contains(errDetail, "offset") {
+			t.Errorf("expected field and offset in error detail, got: %s", errDetail)
+		}
+	})
 }
 
 func TestMaskSensitiveData(t *testing.T) {
@@ -116,6 +147,18 @@ func TestMaskSensitiveData(t *testing.T) {
 		{
 			input:    `{"api_key":"secret-api-key"}`,
 			expected: `{"api_key":"***"}`,
+		},
+		{
+			input:    `{"password":"my\"secret\"pass","username":"doc1"}`,
+			expected: `{"password":"***","username":"doc1"}`,
+		},
+		{
+			input:    `{"password":"ends-with-slash\\","username":"doc1"}`,
+			expected: `{"password":"***","username":"doc1"}`,
+		},
+		{
+			input:    `{"secret":"unterminated\"leak`,
+			expected: `{"secret":"***"`,
 		},
 	}
 

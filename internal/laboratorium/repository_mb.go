@@ -71,7 +71,7 @@ func (r *repository) queryRiwayatLabMB(ctx context.Context, whereClause string, 
 			pl.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpl.nm_perawatan, pl.kd_jenis_prw) AS nama_tindakan,
 			pl.kategori,
-			COALESCE(pl.status, '') AS status,
+			` + normalizedLabStatusSelect + `,
 			COALESCE(DATE_FORMAT(pl.tgl_periksa, '%%Y-%%m-%%d'), '') AS tgl_periksa,
 			pl.jam AS jam_periksa,
 			pl.dokter_perujuk AS kd_dokter_perujuk,
@@ -138,14 +138,19 @@ func (r *repository) queryRiwayatLabMB(ctx context.Context, whereClause string, 
 	return list, total, nil
 }
 
-func (r *repository) DetailHasilLabMB(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*HasilLaboratorium, error) {
+func (r *repository) DetailHasilLabMB(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*HasilLaboratorium, error) {
+	statusVal, ok := statusPeriksaLabValue(statusLanjut)
+	if !ok {
+		return nil, fmt.Errorf("repository: status lanjut '%s' tidak didukung", statusLanjut)
+	}
+
 	query := `
 		SELECT 
 			pl.no_rawat,
 			pl.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpl.nm_perawatan, pl.kd_jenis_prw) AS nama_tindakan,
 			pl.kategori,
-			COALESCE(pl.status, '') AS status,
+			` + normalizedLabStatusSelect + `,
 			COALESCE(DATE_FORMAT(pl.tgl_periksa, '%Y-%m-%d'), '') AS tgl_periksa,
 			pl.jam AS jam_periksa,
 			pl.dokter_perujuk AS kd_dokter_perujuk,
@@ -160,11 +165,11 @@ func (r *repository) DetailHasilLabMB(ctx context.Context, noRawat string, kodeT
 		LEFT JOIN dokter d_perujuk ON d_perujuk.kd_dokter = pl.dokter_perujuk
 		LEFT JOIN dokter d_pj ON d_pj.kd_dokter = pl.kd_dokter
 		LEFT JOIN petugas p ON p.nip = pl.nip
-		WHERE pl.no_rawat = ? AND pl.kd_jenis_prw = ? AND pl.tgl_periksa = ? AND pl.jam = ? AND pl.kategori = 'MB'
+		WHERE pl.no_rawat = ? AND pl.kd_jenis_prw = ? AND pl.tgl_periksa = ? AND pl.jam = ? AND pl.kategori = 'MB' AND pl.status = ?
 	`
 
 	var item HasilLaboratorium
-	err := r.db.QueryRowContext(ctx, query, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa).Scan(
+	err := r.db.QueryRowContext(ctx, query, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa, statusVal).Scan(
 		&item.NoRawat,
 		&item.KodeTindakan,
 		&item.NamaTindakan,
@@ -294,7 +299,7 @@ func (r *repository) DaftarPermintaanLabMB(ctx context.Context, noRawat string, 
 			pl.jam_hasil,
 			pl.dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nama_dokter_perujuk,
-			pl.status,
+			` + normalizedLabStatusSelect + `,
 			pl.informasi_tambahan,
 			pl.diagnosa_klinis
 		FROM permintaan_labmb pl
@@ -388,7 +393,7 @@ func (r *repository) DaftarPermintaanLabMBByRM(ctx context.Context, noRkmMedis s
 			pl.jam_hasil,
 			pl.dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nama_dokter_perujuk,
-			pl.status,
+			` + normalizedLabStatusSelect + `,
 			pl.informasi_tambahan,
 			pl.diagnosa_klinis
 		FROM permintaan_labmb pl
@@ -406,7 +411,7 @@ func (r *repository) DaftarPermintaanLabMBByRM(ctx context.Context, noRkmMedis s
 	}
 	defer rows.Close()
 
-	var list []PermintaanLabMB
+	list := make([]PermintaanLabMB, 0)
 	for rows.Next() {
 		var item PermintaanLabMB
 		err := rows.Scan(
@@ -448,7 +453,7 @@ func (r *repository) DetailPermintaanLabMB(ctx context.Context, noPermintaan str
 			pl.jam_hasil,
 			pl.dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nama_dokter_perujuk,
-			pl.status,
+			` + normalizedLabStatusSelect + `,
 			pl.informasi_tambahan,
 			pl.diagnosa_klinis
 		FROM permintaan_labmb pl
@@ -483,9 +488,19 @@ func (r *repository) DetailPermintaanLabMB(ctx context.Context, noPermintaan str
 			COALESCE(pdpl.id_template, 0) AS id_template,
 			COALESCE(tl.Pemeriksaan, '') AS nama_pemeriksaan,
 			COALESCE(tl.satuan, '') AS satuan,
-			COALESCE(tl.nilai_rujukan_ld, '') AS nilai_rujukan,
+			COALESCE(tl.nilai_rujukan_ld, '') AS nilai_rujukan_ld,
+			COALESCE(tl.nilai_rujukan_la, '') AS nilai_rujukan_la,
+			COALESCE(tl.nilai_rujukan_pd, '') AS nilai_rujukan_pd,
+			COALESCE(tl.nilai_rujukan_pa, '') AS nilai_rujukan_pa,
+			COALESCE(p.jk, '') AS jk,
+			COALESCE(DATE_FORMAT(p.tgl_lahir, '%Y-%m-%d'), '') AS tgl_lahir,
+			COALESCE(rp.umurdaftar, 0) AS umurdaftar,
+			COALESCE(rp.sttsumur, '') AS sttsumur,
 			COALESCE(pdpl.stts_bayar, '') AS status_bayar_template
 		FROM permintaan_pemeriksaan_labmb ppl
+		INNER JOIN permintaan_labmb pl ON pl.noorder = ppl.noorder
+		LEFT JOIN reg_periksa rp ON rp.no_rawat = pl.no_rawat
+		LEFT JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
 		LEFT JOIN jns_perawatan_lab jpl ON jpl.kd_jenis_prw = ppl.kd_jenis_prw
 		LEFT JOIN permintaan_detail_permintaan_labmb pdpl ON pdpl.noorder = ppl.noorder AND pdpl.kd_jenis_prw = ppl.kd_jenis_prw
 		LEFT JOIN template_laboratorium tl ON tl.id_template = pdpl.id_template
@@ -503,8 +518,8 @@ func (r *repository) DetailPermintaanLabMB(ctx context.Context, noPermintaan str
 
 	for rows.Next() {
 		var kodeTindakan, namaTindakan, statusBayar string
-		var idTemplate int
-		var namaPemeriksaan, satuan, nilaiRujukan, statusBayarTemplate string
+		var idTemplate, umurDaftar int
+		var namaPemeriksaan, satuan, nilaiLD, nilaiLA, nilaiPD, nilaiPA, jk, tglLahir, sttsUmur, statusBayarTemplate string
 
 		err := rows.Scan(
 			&kodeTindakan,
@@ -513,7 +528,14 @@ func (r *repository) DetailPermintaanLabMB(ctx context.Context, noPermintaan str
 			&idTemplate,
 			&namaPemeriksaan,
 			&satuan,
-			&nilaiRujukan,
+			&nilaiLD,
+			&nilaiLA,
+			&nilaiPD,
+			&nilaiPA,
+			&jk,
+			&tglLahir,
+			&umurDaftar,
+			&sttsUmur,
 			&statusBayarTemplate,
 		)
 		if err != nil {
@@ -531,6 +553,7 @@ func (r *repository) DetailPermintaanLabMB(ctx context.Context, noPermintaan str
 		}
 
 		if idTemplate > 0 {
+			nilaiRujukan := pilihNilaiRujukan(jk, tglLahir, header.TanggalPermintaan, umurDaftar, sttsUmur, nilaiLD, nilaiLA, nilaiPD, nilaiPA)
 			pemeriksaanMap[kodeTindakan].DetailTemplate = append(pemeriksaanMap[kodeTindakan].DetailTemplate, DetailTemplateLabMBItem{
 				IdTemplate:      strconv.Itoa(idTemplate),
 				NamaPemeriksaan: namaPemeriksaan,

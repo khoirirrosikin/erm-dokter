@@ -86,4 +86,62 @@ func TestMergeOpenAPISpecs(t *testing.T) {
 			t.Errorf("expected merged spec to contain schema '%s'", s)
 		}
 	}
+
+	var parsed struct {
+		Components map[string]map[string]any `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(merged, &parsed); err != nil {
+		t.Fatalf("failed to unmarshal merged components: %v", err)
+	}
+
+	responsesComp := parsed.Components["responses"]
+	if responsesComp == nil {
+		t.Fatal("expected components.responses in merged spec")
+	}
+
+	expectedAliases := map[string]string{
+		"BadRequestResponse":   "#/components/responses/BadRequestError",
+		"UnauthorizedResponse": "#/components/responses/UnauthorizedError",
+	}
+	for alias, wantRef := range expectedAliases {
+		entry, ok := responsesComp[alias].(map[string]any)
+		if !ok {
+			t.Fatalf("expected components.responses.%s alias map, got %T (%v)", alias, responsesComp[alias], responsesComp[alias])
+		}
+		if gotRef, _ := entry["$ref"].(string); gotRef != wantRef {
+			t.Errorf("components.responses.%s.$ref = %q, want %q", alias, gotRef, wantRef)
+		}
+	}
+
+	var checkRefs func(n *yaml.Node)
+	checkRefs = func(n *yaml.Node) {
+		if n == nil {
+			return
+		}
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i < len(n.Content)-1; i += 2 {
+				if n.Content[i].Value == "$ref" {
+					ref := n.Content[i+1].Value
+					if strings.HasPrefix(ref, "#/components/") {
+						parts := strings.Split(strings.TrimPrefix(ref, "#/components/"), "/")
+						if len(parts) == 2 {
+							section := parsed.Components[parts[0]]
+							if section == nil {
+								t.Errorf("broken $ref %q: missing components.%s", ref, parts[0])
+							} else if _, exists := section[parts[1]]; !exists {
+								t.Errorf("broken $ref %q: missing components.%s.%s", ref, parts[0], parts[1])
+							}
+						}
+					}
+				} else {
+					checkRefs(n.Content[i+1])
+				}
+			}
+			return
+		}
+		for _, child := range n.Content {
+			checkRefs(child)
+		}
+	}
+	checkRefs(&root)
 }

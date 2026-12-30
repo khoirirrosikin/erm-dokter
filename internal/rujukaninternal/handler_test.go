@@ -156,5 +156,13 @@ func TestRujukanInternalHandler(t *testing.T) {
 		if capturedDeletePoli != "INT" || capturedDeleteDokter != "DR02" {
 			t.Fatalf("expected KodePoli=INT and KodeDokter=DR02, got poli=%q dokter=%q", capturedDeletePoli, capturedDeleteDokter)
 		}
+		var raw map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("failed to decode DELETE response: %v", err)
+		}
+		val, exists := raw["data"]
+		if !exists || val != nil {
+			t.Fatalf("expected explicit JSON key \"data\": null, got body=%s", rr.Body.String())
+		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/logger"
@@ -19,7 +20,55 @@ const (
 	trackerQueueCapacity = 1024
 	trackerWorkerCount   = 2
 	trackerWriteTimeout  = 5 * time.Second
+	maxTrackerSQLBytes   = 65535
+	maxTrackerUserRunes  = 100
 )
+
+var wibLocation = func() *time.Location {
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		return time.FixedZone("WIB", 7*3600)
+	}
+	return loc
+}()
+
+func nowWIB() time.Time {
+	return time.Now().In(wibLocation)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && cut > maxBytes-utf8.UTFMax && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if cut > 0 && !utf8.RuneStart(s[cut]) {
+		return s[:maxBytes]
+	}
+	return s[:cut]
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i]
+		}
+		count++
+	}
+	return s
+}
 
 var (
 	reUpdate     = regexp.MustCompile(`(?i)\bUPDATE\b`)
@@ -32,8 +81,9 @@ var (
 )
 
 type trackerEntry struct {
-	sqle  string
-	usere string
+	tanggal time.Time
+	sqle    string
+	usere   string
 }
 
 type TrackerHook struct {
@@ -83,13 +133,21 @@ func (h *TrackerHook) flushBatch(batch []trackerEntry) {
 
 	var sb strings.Builder
 	sb.WriteString("INSERT INTO trackersql (tanggal, sqle, usere) VALUES ")
-	args := make([]any, 0, len(batch)*2)
+	args := make([]any, 0, len(batch)*3)
 	for i, entry := range batch {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		sb.WriteString("(NOW(), ?, ?)")
-		args = append(args, entry.sqle, entry.usere)
+		sb.WriteString("(?, ?, ?)")
+		ts := entry.tanggal
+		if ts.IsZero() {
+			ts = nowWIB()
+		} else {
+			ts = ts.In(wibLocation)
+		}
+		sqle := truncateUTF8Bytes(entry.sqle, maxTrackerSQLBytes)
+		usere := truncateRunes(entry.usere, maxTrackerUserRunes)
+		args = append(args, ts.Format("2006-01-02 15:04:05"), sqle, usere)
 	}
 
 	ctxTracker, cancel := context.WithTimeout(context.Background(), trackerWriteTimeout)
@@ -189,8 +247,9 @@ func (h *TrackerHook) After(ctx context.Context, query string, args ...any) (con
 		return ctx, nil
 	}
 	h.recordEntries([]trackerEntry{{
-		sqle:  sqle,
-		usere: GetUserFromContext(ctx),
+		tanggal: nowWIB(),
+		sqle:    sqle,
+		usere:   GetUserFromContext(ctx),
 	}})
 	return ctx, nil
 }

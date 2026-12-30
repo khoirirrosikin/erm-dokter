@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/middleware"
 	"erm-dokter/internal/pkg/token"
@@ -341,11 +342,79 @@ func TestTrackerDriver_RollbackDiscardsAndCommitBatchesWithGracefulShutdown(t *t
 	if len(rawDrv.trackerSQLs) != 1 {
 		t.Fatalf("expected 1 batched multi-row INSERT into trackersql, got %d", len(rawDrv.trackerSQLs))
 	}
-	wantInsert := "INSERT INTO trackersql (tanggal, sqle, usere) VALUES (NOW(), ?, ?), (NOW(), ?, ?), (NOW(), ?, ?)"
+	wantInsert := "INSERT INTO trackersql (tanggal, sqle, usere) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)"
 	if rawDrv.trackerSQLs[0].query != wantInsert {
 		t.Fatalf("unexpected trackersql batch query: %s", rawDrv.trackerSQLs[0].query)
 	}
-	if len(rawDrv.trackerSQLs[0].args) != 6 {
-		t.Fatalf("expected 6 bound args for 3 entries, got %d", len(rawDrv.trackerSQLs[0].args))
+	if len(rawDrv.trackerSQLs[0].args) != 9 {
+		t.Fatalf("expected 9 bound args for 3 entries, got %d", len(rawDrv.trackerSQLs[0].args))
+	}
+	for i := 0; i < 3; i++ {
+		tsStr, ok := rawDrv.trackerSQLs[0].args[i*3].(string)
+		if !ok {
+			t.Fatalf("entry %d expected string WIB timestamp, got %T", i, rawDrv.trackerSQLs[0].args[i*3])
+		}
+		parsed, err := time.ParseInLocation("2006-01-02 15:04:05", tsStr, wibLocation)
+		if err != nil {
+			t.Fatalf("entry %d invalid timestamp format %q: %v", i, tsStr, err)
+		}
+		diff := nowWIB().Sub(parsed)
+		if diff < -5*time.Second || diff > 10*time.Second {
+			t.Fatalf("entry %d timestamp %q not synchronized with WIB now (diff=%v)", i, tsStr, diff)
+		}
+	}
+}
+
+func TestTrackerHook_WIBTimestampAndFieldTruncation(t *testing.T) {
+	rawDrv := &txStubDriver{}
+	hook := NewTrackerHook(nil)
+
+	drvName := fmt.Sprintf("tracker_trunc_test_%d", trackerTestSeq.Add(1))
+	sql.Register(drvName, wrapDriverWithTracker(rawDrv, hook))
+	db, err := sql.Open(drvName, "")
+	if err != nil {
+		t.Fatalf("failed to open db: %v", err)
+	}
+	defer db.Close()
+	hook.SetDB(db)
+
+	utcTime := time.Date(2026, 5, 10, 18, 30, 45, 0, time.UTC) // 2026-05-11 01:30:45 WIB
+	longSQL := strings.Repeat("a", maxTrackerSQLBytes-2) + "ééé"
+	longUser := strings.Repeat("é", maxTrackerUserRunes+25)
+
+	hook.flushBatch([]trackerEntry{{
+		tanggal: utcTime,
+		sqle:    longSQL,
+		usere:   longUser,
+	}})
+
+	_ = hook.Shutdown(context.Background())
+
+	rawDrv.mu.Lock()
+	defer rawDrv.mu.Unlock()
+	if len(rawDrv.trackerSQLs) != 1 {
+		t.Fatalf("expected 1 trackersql insert, got %d", len(rawDrv.trackerSQLs))
+	}
+	args := rawDrv.trackerSQLs[0].args
+	if len(args) != 3 {
+		t.Fatalf("expected 3 args, got %d", len(args))
+	}
+
+	gotTanggal, _ := args[0].(string)
+	if gotTanggal != "2026-05-11 01:30:45" {
+		t.Errorf("expected WIB converted timestamp '2026-05-11 01:30:45', got %q", gotTanggal)
+	}
+
+	gotSQL, _ := args[1].(string)
+	if len(gotSQL) > maxTrackerSQLBytes {
+		t.Errorf("expected sqle <= %d bytes, got %d", maxTrackerSQLBytes, len(gotSQL))
+	}
+	if !utf8.ValidString(gotSQL) {
+		t.Errorf("expected truncated sqle to remain valid UTF-8")
+	}
+
+	gotUser, _ := args[2].(string)
+	if utf8.RuneCountInString(gotUser) != maxTrackerUserRunes {
+		t.Errorf("expected usere truncated to %d runes, got %d", maxTrackerUserRunes, utf8.RuneCountInString(gotUser))
 	}
 }

@@ -29,6 +29,7 @@ type Service interface {
 
 	ReferensiRanap(ctx context.Context) ReferensiResumeRanap
 	ReferensiRalan(ctx context.Context) ReferensiResumeRalan
+	SetMaxEditRalanJam(jam int)
 }
 
 type service struct {
@@ -36,6 +37,7 @@ type service struct {
 	rawatJalanService rawatjalan.Service
 	rawatInapService  rawatinap.Service
 	maxEditJam        int
+	maxEditRalanJam   int
 	log               *logger.Logger
 }
 
@@ -54,8 +56,16 @@ func NewService(
 		rawatJalanService: rawatJalanService,
 		rawatInapService:  rawatInapService,
 		maxEditJam:        maxEditJam,
+		maxEditRalanJam:   24,
 		log:               log,
 	}
+}
+
+func (s *service) SetMaxEditRalanJam(jam int) {
+	if jam <= 0 {
+		jam = 24
+	}
+	s.maxEditRalanJam = jam
 }
 
 func (s *service) validasiKepemilikanDokter(kodeDokterPembuat, namaDokterPembuat, kodeDokterLogin, noRawat, aksi string) error {
@@ -67,7 +77,52 @@ func (s *service) validasiKepemilikanDokter(kodeDokterPembuat, namaDokterPembuat
 	return nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	exists, authorized, err := s.rawatJalanService.CekAksesKunjungan(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !exists {
+		return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+	}
+	if !authorized {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiAksesDokterRanap(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	allowed, err := s.rawatInapService.CekAksesKunjunganRanap(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan rawat inap no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !allowed {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan rawat inap pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter string, cekAkses bool, noRawat string, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
 		var notFound *apperror.NotFoundError
@@ -82,6 +137,27 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 	}
 	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
 		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, resume pasien tidak dapat %s", aksi))
+	}
+
+	if cekAkses {
+		aksiAktif := "mengelola"
+		switch aksi {
+		case "disimpan":
+			aksiAktif = "menyimpan"
+		case "diubah":
+			aksiAktif = "mengubah"
+		case "dihapus":
+			aksiAktif = "menghapus"
+		}
+		if strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatJalan)) {
+			if err := s.validasiAksesDokterRalan(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, fmt.Sprintf("%s resume pasien rawat jalan", aksiAktif)); err != nil {
+				return err
+			}
+		} else if strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatInap)) {
+			if err := s.validasiAksesDokterRanap(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, fmt.Sprintf("%s resume pasien rawat inap", aksiAktif)); err != nil {
+				return err
+			}
+		}
 	}
 
 	tanggalRegistrasiStr := infoRegistrasi.TanggalRegistrasi
@@ -104,11 +180,11 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 			return err
 		}
 
-		batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+		batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
 		if time.Now().After(batasWaktu) {
 			return apperror.NewForbiddenError(
-				fmt.Sprintf("Resume pasien rawat jalan tidak dapat %s, melewati batas %d jam", aksi, s.maxEditJam),
-				fmt.Sprintf("Resume pasien no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
+				fmt.Sprintf("Resume pasien rawat jalan tidak dapat %s, melewati batas %d jam", aksi, s.maxEditRalanJam),
+				fmt.Sprintf("Resume pasien no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
 			)
 		}
 		return nil

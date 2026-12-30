@@ -134,3 +134,28 @@ func TestDecrypt_CorruptedPayload(t *testing.T) {
 		t.Fatal("Expected error for payload too short, got nil")
 	}
 }
+
+func TestEncrypt_DoesNotMutateCallerBackingArray(t *testing.T) {
+	backing := bytes.Repeat([]byte{0xAA}, 64)
+	payload := backing[:10]
+	copy(payload, []byte("0123456789"))
+
+	encrypted, err := eklaim.Encrypt(payload, testKeyHex)
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+
+	for i := 10; i < len(backing); i++ {
+		if backing[i] != 0xAA {
+			t.Fatalf("Encrypt mutated caller backing array at index %d: got 0x%02X, want 0xAA", i, backing[i])
+		}
+	}
+
+	decrypted, err := eklaim.Decrypt(encrypted, testKeyHex)
+	if err != nil {
+		t.Fatalf("Decrypt failed: %v", err)
+	}
+	if string(decrypted) != "0123456789" {
+		t.Fatalf("unexpected decrypted output: %q", string(decrypted))
+	}
+}

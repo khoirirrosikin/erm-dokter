@@ -14,6 +14,8 @@ import (
 	"erm-dokter/internal/shared/apperror"
 )
 
+const StatusClientClosedRequest = 499
+
 type timeoutResponseWriter struct {
 	mu          sync.Mutex
 	header      http.Header
@@ -67,6 +69,12 @@ func (tw *timeoutResponseWriter) markTimedOut() {
 	tw.mu.Lock()
 	tw.timedOut = true
 	tw.mu.Unlock()
+}
+
+func (tw *timeoutResponseWriter) hasWritten() bool {
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+	return tw.wroteHeader || tw.buf.Len() > 0
 }
 
 func (tw *timeoutResponseWriter) flushTo(w http.ResponseWriter) {
@@ -130,20 +138,37 @@ func TimeoutMiddleware(timeout time.Duration) func(http.HandlerFunc) http.Handle
 			case p := <-panicCh:
 				handleRecoveredPanic(w, p)
 			case <-done:
+				if !tw.hasWritten() && errors.Is(ctx.Err(), context.Canceled) {
+					writeClientClosedStatus(w)
+					return
+				}
 				tw.flushTo(w)
 			case <-ctx.Done():
 				select {
 				case p := <-panicCh:
 					handleRecoveredPanic(w, p)
 				case <-done:
+					if !tw.hasWritten() && errors.Is(ctx.Err(), context.Canceled) {
+						writeClientClosedStatus(w)
+						return
+					}
 					tw.flushTo(w)
 				default:
 					tw.markTimedOut()
 					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 						response.Error(w, http.StatusGatewayTimeout, "Request timeout", nil)
+					} else if errors.Is(ctx.Err(), context.Canceled) {
+						writeClientClosedStatus(w)
 					}
 				}
 			}
 		}
 	}
+}
+
+func writeClientClosedStatus(w http.ResponseWriter) {
+	if w.Header().Get("X-Logging-Middleware") == "true" {
+		w.Header().Set("X-Log-Message", "Client closed request")
+	}
+	w.WriteHeader(StatusClientClosedRequest)
 }

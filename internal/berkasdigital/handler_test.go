@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"erm-dokter/internal/berkasdigital"
@@ -234,5 +237,243 @@ func TestHandler_StreamBerkasDigital_ForcesAttachmentOnHTMLAndSupportsLargeMulti
 	}
 	if rrRange.Body.Len() != 1024 || rrRange.Header().Get("Content-Range") == "" {
 		t.Errorf("Expected 1024 partial bytes and Content-Range header, got len=%d cr=%q", rrRange.Body.Len(), rrRange.Header().Get("Content-Range"))
+	}
+}
+
+type failingMidStreamReader struct {
+	sentFirst bool
+	err       error
+}
+
+func (r *failingMidStreamReader) Read(p []byte) (int, error) {
+	if !r.sentFirst {
+		r.sentFirst = true
+		n := copy(p, []byte("%PDF-1.4-partial-"))
+		return n, nil
+	}
+	return 0, r.err
+}
+
+func (r *failingMidStreamReader) Close() error { return nil }
+
+func TestHandler_StreamBerkasDigital_MidStreamReadErrorLogsAndPanicsAbortHandler(t *testing.T) {
+	targetURL := "http://berkasrawat.example.com/webapps/berkasrawat/corrupt.pdf"
+	encToken, err := crypto.Encrypt(berkasdigital.FormatTokenPayload(targetURL), testEncryptionKey)
+	if err != nil {
+		t.Fatalf("Failed to encrypt token: %v", err)
+	}
+
+	var logBuf bytes.Buffer
+	testLog := logger.NewWithOptions(&logBuf, "json", slog.LevelInfo, "test-app")
+
+	mockSvc := &mockService{
+		getBerkasStreamFn: func(ctx context.Context, url string) (*berkasdigital.BerkasStream, error) {
+			return &berkasdigital.BerkasStream{
+				Body:        &failingMidStreamReader{err: errors.New("upstream connection reset")},
+				ContentType: "application/pdf",
+				Filename:    "corrupt.pdf",
+			}, nil
+		},
+	}
+
+	handler := berkasdigital.NewHandler(mockSvc, testEncryptionKey, testLog)
+	mux := http.NewServeMux()
+	dummyMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	handler.RegisterRoutes(mux, dummyMw, dummyMw)
+
+	var recovered any
+	func() {
+		defer func() {
+			recovered = recover()
+		}()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/berkas-digital/"+encToken, nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+	}()
+
+	if recovered != http.ErrAbortHandler {
+		t.Fatalf("expected panic(http.ErrAbortHandler) on mid-stream read error, got %v", recovered)
+	}
+	if !strings.Contains(logBuf.String(), "upstream connection reset") {
+		t.Errorf("expected mid-stream error to be logged, got log: %s", logBuf.String())
+	}
+	if !strings.Contains(logBuf.String(), `"level":"ERROR"`) {
+		t.Errorf("expected ERROR log level for upstream read error, got log: %s", logBuf.String())
+	}
+}
+
+type cancelingMidStreamReader struct {
+	sentFirst bool
+	cancel    context.CancelFunc
+}
+
+func (r *cancelingMidStreamReader) Read(p []byte) (int, error) {
+	if !r.sentFirst {
+		r.sentFirst = true
+		n := copy(p, []byte("%PDF-1.4-partial-"))
+		return n, nil
+	}
+	r.cancel()
+	return 0, context.Canceled
+}
+
+func (r *cancelingMidStreamReader) Close() error { return nil }
+
+func TestHandler_StreamBerkasDigital_ClientCanceledLogsWarnWithoutPanic(t *testing.T) {
+	targetURL := "http://berkasrawat.example.com/webapps/berkasrawat/cancel.pdf"
+	encToken, err := crypto.Encrypt(berkasdigital.FormatTokenPayload(targetURL), testEncryptionKey)
+	if err != nil {
+		t.Fatalf("Failed to encrypt token: %v", err)
+	}
+
+	var logBuf bytes.Buffer
+	testLog := logger.NewWithOptions(&logBuf, "json", slog.LevelInfo, "test-app")
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	mockSvc := &mockService{
+		getBerkasStreamFn: func(ctx context.Context, url string) (*berkasdigital.BerkasStream, error) {
+			return &berkasdigital.BerkasStream{
+				Body:        &cancelingMidStreamReader{cancel: cancel},
+				ContentType: "application/pdf",
+				Filename:    "cancel.pdf",
+			}, nil
+		},
+	}
+
+	handler := berkasdigital.NewHandler(mockSvc, testEncryptionKey, testLog)
+	mux := http.NewServeMux()
+	dummyMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	handler.RegisterRoutes(mux, dummyMw, dummyMw)
+
+	var recovered any
+	func() {
+		defer func() {
+			recovered = recover()
+		}()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/berkas-digital/"+encToken, nil).WithContext(reqCtx)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+	}()
+
+	if recovered != nil {
+		t.Fatalf("expected no panic when client cancels request, got panic: %v", recovered)
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(logBuf.Bytes(), &parsed); err != nil {
+		t.Fatalf("expected JSON log output, got err=%v raw=%s", err, logBuf.String())
+	}
+	if parsed["level"] != "WARN" {
+		t.Errorf("expected WARN level on client cancellation (not ERROR), got %v", parsed["level"])
+	}
+}
+
+func TestHandler_StreamBerkasDigital_PanicRecoveryBeforeHeaders(t *testing.T) {
+	targetURL := "http://berkasrawat.example.com/webapps/berkasrawat/panic.pdf"
+	encToken, _ := crypto.Encrypt(berkasdigital.FormatTokenPayload(targetURL), testEncryptionKey)
+
+	var logBuf bytes.Buffer
+	testLog := logger.NewWithOptions(&logBuf, "json", slog.LevelInfo, "test-app")
+
+	mockSvc := &mockService{
+		getBerkasStreamFn: func(ctx context.Context, url string) (*berkasdigital.BerkasStream, error) {
+			panic("unexpected nil deref in storage")
+		},
+	}
+
+	handler := berkasdigital.NewHandler(mockSvc, testEncryptionKey, testLog)
+	mux := http.NewServeMux()
+	dummyMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	handler.RegisterRoutes(mux, dummyMw, dummyMw)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/berkas-digital/"+encToken, nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected HTTP 500 after panic recovery, got %d", rr.Code)
+	}
+	if !strings.Contains(logBuf.String(), "unexpected nil deref in storage") {
+		t.Errorf("expected panic to be logged, got: %s", logBuf.String())
+	}
+}
+
+type trackingReadCloser struct {
+	reads  atomic.Int32
+	closed atomic.Bool
+}
+
+func (r *trackingReadCloser) Read(p []byte) (int, error) {
+	r.reads.Add(1)
+	return 0, io.EOF
+}
+
+func (r *trackingReadCloser) Close() error {
+	r.closed.Store(true)
+	return nil
+}
+
+func TestHandler_StreamBerkasDigital_HeadDoesNotReadUpstreamBody(t *testing.T) {
+	var upstreamMethod atomic.Value
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamMethod.Store(r.Method)
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Length", "1048576")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(bytes.Repeat([]byte("X"), 1024))
+		}
+	}))
+	defer storage.Close()
+
+	svc := berkasdigital.NewService(&mockRepository{}, storage.URL+"/webapps/berkasrawat", logger.New())
+	handler := berkasdigital.NewHandler(svc, testEncryptionKey)
+	mux := http.NewServeMux()
+	dummyMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	handler.RegisterRoutes(mux, dummyMw, dummyMw)
+
+	token, _ := crypto.Encrypt(berkasdigital.FormatTokenPayload(storage.URL+"/webapps/berkasrawat/doc.pdf"), testEncryptionKey)
+	req := httptest.NewRequest(http.MethodHead, "/api/v1/berkas-digital/"+token, nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for HEAD, got %d", rr.Code)
+	}
+	if rr.Body.Len() != 0 {
+		t.Fatalf("expected empty response body for HEAD, got %d bytes", rr.Body.Len())
+	}
+	if rr.Header().Get("Content-Type") != "application/pdf" || rr.Header().Get("Content-Length") != "1048576" {
+		t.Errorf("expected PDF headers on HEAD, got ct=%q cl=%q", rr.Header().Get("Content-Type"), rr.Header().Get("Content-Length"))
+	}
+	if gotMethod, _ := upstreamMethod.Load().(string); gotMethod != http.MethodHead {
+		t.Errorf("expected upstream request method HEAD, got %q", gotMethod)
+	}
+
+	// Also verify handler skips stream.Body.Read even if service returns a non-empty reader
+	tracker := &trackingReadCloser{}
+	mockHandler := berkasdigital.NewHandler(&mockService{
+		getBerkasStreamFn: func(ctx context.Context, url string) (*berkasdigital.BerkasStream, error) {
+			return &berkasdigital.BerkasStream{
+				Body:          tracker,
+				ContentType:   "application/pdf",
+				ContentLength: "999",
+				Filename:      "doc.pdf",
+			}, nil
+		},
+	}, testEncryptionKey)
+	mux2 := http.NewServeMux()
+	mockHandler.RegisterRoutes(mux2, dummyMw, dummyMw)
+
+	rr2 := httptest.NewRecorder()
+	mux2.ServeHTTP(rr2, httptest.NewRequest(http.MethodHead, "/api/v1/berkas-digital/"+token, nil))
+	if tracker.reads.Load() != 0 {
+		t.Fatalf("expected 0 reads from stream.Body on HEAD, got %d", tracker.reads.Load())
+	}
+	if !tracker.closed.Load() {
+		t.Fatal("expected stream.Body to be closed on HEAD")
 	}
 }

@@ -167,5 +167,5 @@ func (h *Handler) HapusRujukanInternal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.Success(w, "Berhasil membatalkan rujukan internal", nil)
+	response.SuccessWithNullData(w, http.StatusOK, "Berhasil membatalkan rujukan internal")
 }

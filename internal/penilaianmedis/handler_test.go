@@ -233,6 +233,8 @@ func (m *mockPenilaianMedisService) HapusPenilaianMedisRanapKandungan(ctx contex
 	return nil
 }
 
+func (m *mockPenilaianMedisService) SetMaxEditRalanJam(jam int) {}
+
 func authMw(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), middleware.UserClaimKey, &token.Claims{KodeDokter: "DR01"})
@@ -615,4 +617,79 @@ func TestPenilaianMedisHandler(t *testing.T) {
 			t.Errorf("Expected status 200 OK, got %d: %s", rr.Code, rr.Body.String())
 		}
 	})
+}
+
+func TestPenilaianMedisHandler_SimpanOrderSanitizeValidateThenNoRawat(t *testing.T) {
+	encKunjungan, _ := crypto.Encrypt("2026/09/03/000001", testEncKey)
+	now := time.Now().Format("2006-01-02 15:04:05")
+
+	mockSvc := &mockPenilaianMedisService{
+		simpanRalanFn: func(ctx context.Context, kodeDokterLogin, noRawat string, req penilaianmedis.SimpanPenilaianMedisRalanRequest) (*penilaianmedis.PenilaianMedisRalan, error) {
+			return &penilaianmedis.PenilaianMedisRalan{NoRawat: noRawat}, nil
+		},
+		simpanIGDFn: func(ctx context.Context, kodeDokterLogin, noRawat string, req penilaianmedis.SimpanPenilaianMedisIGDRequest) (*penilaianmedis.PenilaianMedisIGD, error) {
+			return &penilaianmedis.PenilaianMedisIGD{NoRawat: noRawat}, nil
+		},
+		simpanRalanKandunganFn: func(ctx context.Context, kodeDokterLogin, noRawat string, req penilaianmedis.SimpanPenilaianMedisRalanKandunganRequest) (*penilaianmedis.PenilaianMedisRalanKandungan, error) {
+			return &penilaianmedis.PenilaianMedisRalanKandungan{NoRawat: noRawat}, nil
+		},
+		simpanRanapFn: func(ctx context.Context, kodeDokterLogin, noRawat string, req penilaianmedis.SimpanPenilaianMedisRanapRequest) (*penilaianmedis.PenilaianMedisRanap, error) {
+			return &penilaianmedis.PenilaianMedisRanap{NoRawat: noRawat}, nil
+		},
+		simpanRanapKandunganFn: func(ctx context.Context, kodeDokterLogin, noRawat string, req penilaianmedis.SimpanPenilaianMedisRanapKandunganRequest) (*penilaianmedis.PenilaianMedisRanapKandungan, error) {
+			return &penilaianmedis.PenilaianMedisRanapKandungan{NoRawat: noRawat}, nil
+		},
+	}
+
+	handler := penilaianmedis.NewHandler(mockSvc, testEncKey)
+	mux := http.NewServeMux()
+	noOpMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	handler.RegisterRoutes(mux, authMw, noOpMw)
+
+	endpoints := []string{
+		"/api/v1/penilaian-medis/ralan/" + encKunjungan,
+		"/api/v1/penilaian-medis/igd/" + encKunjungan,
+		"/api/v1/penilaian-medis/ralan-kandungan/" + encKunjungan,
+		"/api/v1/penilaian-medis/ranap/" + encKunjungan,
+		"/api/v1/penilaian-medis/ranap-kandungan/" + encKunjungan,
+	}
+
+	for _, ep := range endpoints {
+		t.Run("trimmed no_rawat passes "+ep, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]any{
+				"no_rawat":          "  2026/09/03/000001  ",
+				"tanggal_penilaian": now,
+				"keluhan_utama":     "Demam",
+				"diagnosis":         "Febris",
+				"tata_laksana":      "Paracetamol",
+			})
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, ep, bytes.NewReader(body)))
+			if rr.Code != http.StatusCreated {
+				t.Fatalf("expected 201 for %s, got %d: %s", ep, rr.Code, rr.Body.String())
+			}
+		})
+
+		t.Run("empty no_rawat returns validation error "+ep, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]any{
+				"no_rawat":          "",
+				"tanggal_penilaian": now,
+				"keluhan_utama":     "Demam",
+				"diagnosis":         "Febris",
+				"tata_laksana":      "Paracetamol",
+			})
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, ep, bytes.NewReader(body)))
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400 for %s, got %d", ep, rr.Code)
+			}
+			var resp struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+			if resp.Message != "Validasi gagal" {
+				t.Fatalf("expected Validasi gagal for %s, got %q", ep, resp.Message)
+			}
+		})
+	}
 }

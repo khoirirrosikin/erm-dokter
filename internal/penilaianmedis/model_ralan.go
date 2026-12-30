@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared/apperror"
 )
@@ -63,21 +64,21 @@ func sanitizeTanggalPenilaianSimpan(raw string) (string, bool, bool) {
 	return val, false, false
 }
 
-func sanitizeTanggalPenilaianUpdate(raw string) string {
+func sanitizeTanggalPenilaianUpdate(raw string) (string, bool) {
 	val := strings.TrimSpace(raw)
 	if val == "" {
-		return ""
+		return "", false
 	}
 	if len(val) == 10 {
-		return fmt.Sprintf("%s %s", val, time.Now().Format("15:04:05"))
+		return fmt.Sprintf("%s %s", val, time.Now().Format("15:04:05")), true
 	}
 	if len(val) == 16 && strings.Count(val, ":") == 1 {
-		return val + ":00"
+		return val + ":00", false
 	}
-	return val
+	return val, false
 }
 
-func validateTanggalPenilaian(val string, wajib bool, errs apperror.ValidationError) {
+func validateTanggalPenilaian(val string, wajib bool, errs map[string]string) {
 	if val == "" {
 		if wajib {
 			errs["tanggal_penilaian"] = "Format tanggal penilaian harus YYYY-MM-DD HH:mm:ss (contoh: 2026-08-31 09:30:00) atau YYYY-MM-DD"
@@ -92,7 +93,7 @@ func validateTanggalPenilaian(val string, wajib bool, errs apperror.ValidationEr
 }
 
 func (d *DataPenilaianMedisRalan) Sanitize() {
-	d.TanggalPenilaian = sanitizeTanggalPenilaianUpdate(d.TanggalPenilaian)
+	d.TanggalPenilaian, _ = sanitizeTanggalPenilaianUpdate(d.TanggalPenilaian)
 
 	d.Anamnesis = Anamnesis(strings.TrimSpace(string(d.Anamnesis)))
 	if d.Anamnesis == "" {
@@ -164,30 +165,30 @@ func (d *DataPenilaianMedisRalan) Sanitize() {
 	d.KonsultasiRujukan = strings.TrimSpace(d.KonsultasiRujukan)
 }
 
-func (d *DataPenilaianMedisRalan) Validate(errs apperror.ValidationError) {
+func (d *DataPenilaianMedisRalan) Validate(errs map[string]string) {
 	d.validate(true, errs)
 }
 
-func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs apperror.ValidationError) {
+func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs map[string]string) {
 	if d.KeluhanUtama == "" {
 		errs["keluhan_utama"] = "Keluhan utama wajib diisi"
-	} else if len(d.KeluhanUtama) > 2000 {
+	} else if utf8.RuneCountInString(d.KeluhanUtama) > 2000 {
 		errs["keluhan_utama"] = "Keluhan utama maksimal 2000 karakter"
 	}
 
-	if len(d.RiwayatPenyakitSekarang) > 2000 {
+	if utf8.RuneCountInString(d.RiwayatPenyakitSekarang) > 2000 {
 		errs["riwayat_penyakit_sekarang"] = "Riwayat penyakit sekarang maksimal 2000 karakter"
 	}
-	if len(d.RiwayatPenyakitDahulu) > 1000 {
+	if utf8.RuneCountInString(d.RiwayatPenyakitDahulu) > 1000 {
 		errs["riwayat_penyakit_dahulu"] = "Riwayat penyakit dahulu maksimal 1000 karakter"
 	}
-	if len(d.RiwayatPenyakitKeluarga) > 1000 {
+	if utf8.RuneCountInString(d.RiwayatPenyakitKeluarga) > 1000 {
 		errs["riwayat_penyakit_keluarga"] = "Riwayat penyakit keluarga maksimal 1000 karakter"
 	}
-	if len(d.RiwayatPengobatan) > 1000 {
+	if utf8.RuneCountInString(d.RiwayatPengobatan) > 1000 {
 		errs["riwayat_pengobatan"] = "Riwayat pengobatan maksimal 1000 karakter"
 	}
-	if len(d.Alergi) > 50 {
+	if utf8.RuneCountInString(d.Alergi) > 50 {
 		errs["alergi"] = "Alergi maksimal 50 karakter"
 	}
 
@@ -196,7 +197,7 @@ func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs apperror.Vali
 	} else if d.Anamnesis == Alloanamnesis && d.Hubungan == "" {
 		errs["hubungan"] = "Hubungan keluarga/pengantar wajib diisi untuk Alloanamnesis"
 	}
-	if len(d.Hubungan) > 30 {
+	if utf8.RuneCountInString(d.Hubungan) > 30 {
 		errs["hubungan"] = "Hubungan keluarga/pengantar maksimal 30 karakter"
 	}
 
@@ -243,7 +244,7 @@ func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs apperror.Vali
 			errs["spo2"] = msg
 		}
 	}
-	if len(d.Gcs) > 10 {
+	if utf8.RuneCountInString(d.Gcs) > 10 {
 		errs["gcs"] = "GCS maksimal 10 karakter"
 	}
 
@@ -276,7 +277,7 @@ func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs apperror.Vali
 
 	if d.Diagnosis == "" {
 		errs["diagnosis"] = "Diagnosis wajib diisi"
-	} else if len(d.Diagnosis) > 1000 {
+	} else if utf8.RuneCountInString(d.Diagnosis) > 1000 {
 		errs["diagnosis"] = "Diagnosis maksimal 1000 karakter"
 	}
 
@@ -284,7 +285,7 @@ func (d *DataPenilaianMedisRalan) validate(wajibTanggal bool, errs apperror.Vali
 		errs["tata_laksana"] = "Tata laksana wajib diisi"
 	}
 
-	if len(d.KonsultasiRujukan) > 1000 {
+	if utf8.RuneCountInString(d.KonsultasiRujukan) > 1000 {
 		errs["konsultasi_rujukan"] = "Konsultasi rujukan maksimal 1000 karakter"
 	}
 }
@@ -312,8 +313,8 @@ func (req *SimpanPenilaianMedisRalanRequest) Sanitize() {
 	req.DataPenilaianMedisRalan.Sanitize()
 }
 
-func (req *SimpanPenilaianMedisRalanRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req *SimpanPenilaianMedisRalanRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if req.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
@@ -321,25 +322,28 @@ func (req *SimpanPenilaianMedisRalanRequest) Validate() apperror.ValidationError
 
 	req.DataPenilaianMedisRalan.validate(true, errs)
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
 
 type UpdatePenilaianMedisRalanRequest struct {
 	DataPenilaianMedisRalan
+
+	jamDefaultOtomatis bool
 }
 
 func (req *UpdatePenilaianMedisRalanRequest) Sanitize() {
+	req.TanggalPenilaian, req.jamDefaultOtomatis = sanitizeTanggalPenilaianUpdate(req.TanggalPenilaian)
 	req.DataPenilaianMedisRalan.Sanitize()
 }
 
-func (req *UpdatePenilaianMedisRalanRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req *UpdatePenilaianMedisRalanRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	req.DataPenilaianMedisRalan.validate(false, errs)
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

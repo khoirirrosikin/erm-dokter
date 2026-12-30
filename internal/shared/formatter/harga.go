@@ -28,6 +28,10 @@ func FormatHarga(val any) string {
 		return ""
 	}
 
+	if math.IsNaN(harga) || math.IsInf(harga, 0) {
+		return ""
+	}
+
 	isNegative := harga < 0
 	if isNegative {
 		harga = -harga

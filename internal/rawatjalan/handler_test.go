@@ -165,6 +165,36 @@ func TestRawatJalanHandler_DaftarAntreanDokter(t *testing.T) {
 	if resp.Data[0].Id == "" || resp.Data[0].IdPasien == "" {
 		t.Errorf("Expected encrypted Id and IdPasien")
 	}
+
+	t.Run("Filter status_bayar diteruskan ke service dan divalidasi", func(t *testing.T) {
+		var gotStatusBayar rawatjalan.StatusBayar
+		mockSvcStatus := &mockRawatJalanService{
+			daftarAntreanDokterFn: func(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, shared.PaginationMeta, error) {
+				gotStatusBayar = filter.StatusBayar
+				return []rawatjalan.KunjunganRawatJalan{}, shared.NewPaginationMeta(0, filter.Page, filter.Limit), nil
+			},
+		}
+		h2 := rawatjalan.NewHandler(mockSvcStatus, testEncKey)
+		mux2 := http.NewServeMux()
+		h2.RegisterRoutes(mux2, authMwForTest, authMwForTest, noOpMw)
+
+		reqValid := httptest.NewRequest(http.MethodGet, "/api/v1/rawat-jalan/antrean?status_bayar=Sudah+Bayar", nil)
+		rrValid := httptest.NewRecorder()
+		mux2.ServeHTTP(rrValid, reqValid)
+		if rrValid.Code != http.StatusOK {
+			t.Fatalf("Expected 200, got %d (%s)", rrValid.Code, rrValid.Body.String())
+		}
+		if gotStatusBayar != rawatjalan.StatusBayarSudah {
+			t.Errorf("Expected StatusBayar=%q, got %q", rawatjalan.StatusBayarSudah, gotStatusBayar)
+		}
+
+		reqInvalid := httptest.NewRequest(http.MethodGet, "/api/v1/rawat-jalan/antrean?status_bayar=Lunas", nil)
+		rrInvalid := httptest.NewRecorder()
+		mux2.ServeHTTP(rrInvalid, reqInvalid)
+		if rrInvalid.Code != http.StatusBadRequest {
+			t.Fatalf("Expected 400 for invalid status_bayar, got %d", rrInvalid.Code)
+		}
+	})
 }
 
 func TestRawatJalanHandler_DetailKunjungan(t *testing.T) {

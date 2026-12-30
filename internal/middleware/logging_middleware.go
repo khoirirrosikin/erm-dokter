@@ -2,8 +2,11 @@ package middleware
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -145,6 +148,13 @@ func LoggingMiddlewareWithOptions(opts LoggingOptions) func(http.Handler) http.H
 
 			sw.consumeScratchHeaders()
 
+			if !sw.wroteHeader && errors.Is(r.Context().Err(), context.Canceled) {
+				sw.statusCode = StatusClientClosedRequest
+				if sw.message == "" {
+					sw.message = "Client closed request"
+				}
+			}
+
 			user := sw.user
 			if user == "" || user == "-" {
 				user = extractUserFromRequest(r, opts.JWTSecret)
@@ -173,7 +183,7 @@ func LoggingMiddlewareWithOptions(opts LoggingOptions) func(http.Handler) http.H
 			attrs = appendLogReferences(attrs, r, sw, opts.EncryptionKey)
 
 			if r.URL.RawQuery != "" {
-				attrs = append(attrs, "query", r.URL.RawQuery)
+				attrs = append(attrs, "query", redactSensitiveQuery(r.URL.RawQuery))
 			}
 			if ua := r.UserAgent(); ua != "" {
 				attrs = append(attrs, "user_agent", ua)
@@ -292,4 +302,34 @@ func extractUserFromRequest(r *http.Request, jwtSecret string) string {
 	}
 
 	return claims.KodeDokter
+}
+
+var sensitiveQueryParams = map[string]struct{}{
+	"keyword":      {},
+	"nik":          {},
+	"no_ktp":       {},
+	"no_rkm_medis": {},
+	"nama":         {},
+}
+
+func redactSensitiveQuery(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	parts := strings.Split(rawQuery, "&")
+	for i, part := range parts {
+		keyRaw, _, hasEq := strings.Cut(part, "=")
+		decodedKey, err := url.QueryUnescape(keyRaw)
+		if err != nil {
+			decodedKey = keyRaw
+		}
+		if _, sensitive := sensitiveQueryParams[strings.ToLower(strings.TrimSpace(decodedKey))]; sensitive {
+			if hasEq {
+				parts[i] = decodedKey + "=[REDACTED]"
+			} else {
+				parts[i] = decodedKey
+			}
+		}
+	}
+	return strings.Join(parts, "&")
 }

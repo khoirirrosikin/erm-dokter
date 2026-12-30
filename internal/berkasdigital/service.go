@@ -23,10 +23,18 @@ const (
 )
 
 type rangeContextKey struct{}
+type requestMethodContextKey struct{}
 
 type rangeHeaders struct {
 	rangeVal   string
 	ifRangeVal string
+}
+
+func WithRequestMethod(ctx context.Context, method string) context.Context {
+	if strings.EqualFold(strings.TrimSpace(method), http.MethodHead) {
+		return context.WithValue(ctx, requestMethodContextKey{}, http.MethodHead)
+	}
+	return ctx
 }
 
 func WithRangeHeaders(ctx context.Context, rangeHeader, ifRangeHeader string) context.Context {
@@ -200,23 +208,44 @@ func (s *service) GetBerkasStream(ctx context.Context, targetURL string) (*Berka
 		}
 	}()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, canonicalURL, nil)
-	if err != nil {
-		s.log.Error("gagal membuat request stream berkas %s: %v", canonicalURL, err)
-		return nil, apperror.NewBusinessError("URL berkas digital tidak valid")
+	upstreamMethod := http.MethodGet
+	if m, ok := ctx.Value(requestMethodContextKey{}).(string); ok && m == http.MethodHead {
+		upstreamMethod = http.MethodHead
 	}
 
-	if rh, ok := ctx.Value(rangeContextKey{}).(rangeHeaders); ok && rh.rangeVal != "" {
-		req.Header.Set("Range", rh.rangeVal)
-		if rh.ifRangeVal != "" {
-			req.Header.Set("If-Range", rh.ifRangeVal)
+	doRequest := func(method string) (*http.Response, error) {
+		req, reqErr := http.NewRequestWithContext(reqCtx, method, canonicalURL, nil)
+		if reqErr != nil {
+			s.log.Error("gagal membuat request stream berkas %s: %v", canonicalURL, reqErr)
+			return nil, apperror.NewBusinessError("URL berkas digital tidak valid")
 		}
+
+		if rh, ok := ctx.Value(rangeContextKey{}).(rangeHeaders); ok && rh.rangeVal != "" {
+			req.Header.Set("Range", rh.rangeVal)
+			if rh.ifRangeVal != "" {
+				req.Header.Set("If-Range", rh.ifRangeVal)
+			}
+		}
+
+		r, doErr := s.httpClient.Do(req)
+		if doErr != nil {
+			s.log.Error("gagal fetch berkas dari storage %s: %v", canonicalURL, doErr)
+			return nil, apperror.NewNotFoundError("Berkas digital tidak dapat diakses dari server penyimpanan")
+		}
+		return r, nil
 	}
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := doRequest(upstreamMethod)
 	if err != nil {
-		s.log.Error("gagal fetch berkas dari storage %s: %v", canonicalURL, err)
-		return nil, apperror.NewNotFoundError("Berkas digital tidak dapat diakses dari server penyimpanan")
+		return nil, err
+	}
+
+	if upstreamMethod == http.MethodHead && (resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented) {
+		_ = resp.Body.Close()
+		resp, err = doRequest(http.MethodGet)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {

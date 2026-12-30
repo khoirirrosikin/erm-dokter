@@ -32,14 +32,14 @@ func (h *Handler) SimpanPermintaanLabMB(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan laboratorium tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.Validate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan laboratorium tidak sesuai dengan ID kunjungan"))
 		return
 	}
 
@@ -154,6 +154,7 @@ func (h *Handler) DetailPermintaanLabMB(w http.ResponseWriter, r *http.Request) 
 	if data != nil {
 		middleware.SetLogRef(w, middleware.HeaderLogNoRawat, data.NoRawat)
 		h.encryptDetailPermintaanLabMB(data, "")
+		data.Id = idPermintaan
 	}
 
 	response.Success(w, "Berhasil mengambil detail permintaan laboratorium MB", data)
@@ -185,14 +186,14 @@ func (h *Handler) UpdatePermintaanLabMB(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan laboratorium tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.Validate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan laboratorium tidak sesuai dengan ID kunjungan"))
 		return
 	}
 
@@ -216,6 +217,7 @@ func (h *Handler) UpdatePermintaanLabMB(w http.ResponseWriter, r *http.Request) 
 	if data != nil {
 		middleware.SetLogRef(w, middleware.HeaderLogNoPermintaan, data.NoPermintaan)
 		h.encryptDetailPermintaanLabMB(data, idKunjungan)
+		data.Id = idPermintaan
 	}
 
 	response.Success(w, "Berhasil memperbarui permintaan laboratorium MB", data)
@@ -257,7 +259,7 @@ func (h *Handler) HapusPermintaanLabMB(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) decryptTindakanLabMBPayload(req *SimpanPermintaanLabMBRequest) error {
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
 
 	for i := range req.Pemeriksaan {
@@ -295,7 +297,7 @@ func (h *Handler) decryptTindakanLabMBPayload(req *SimpanPermintaanLabMBRequest)
 	}
 
 	if len(valErrs) > 0 {
-		return valErrs
+		return apperror.NewValidationError(valErrs)
 	}
 	return nil
 }

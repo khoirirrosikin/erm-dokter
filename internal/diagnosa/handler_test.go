@@ -113,6 +113,8 @@ func (m *mockService) SimulasiEklaim(ctx context.Context, kodeDokter, noRawat st
 	}, nil
 }
 
+func (m *mockService) SetMaxEditRalanJam(jam int) {}
+
 func noopMw(next http.HandlerFunc) http.HandlerFunc {
 	return next
 }

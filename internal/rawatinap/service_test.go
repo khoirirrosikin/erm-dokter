@@ -11,9 +11,17 @@ import (
 
 type mockRepository struct {
 	cekStatusKamarInapFn     func(ctx context.Context, noRawat string) (bool, bool, error)
+	cekAksesKunjunganRanapFn func(ctx context.Context, noRawat, kodeDokter string) (bool, error)
 	getWaktuKeluarTerakhirFn func(ctx context.Context, noRawat string) (string, string, error)
 	daftarPasienRawatInapFn  func(ctx context.Context, kodeDokterLogin string, filter rawatinap.FilterPasienRawatInap) ([]rawatinap.KunjunganRawatInap, int, error)
 	detailPasienRawatInapFn  func(ctx context.Context, noRawat string, tglMasuk string, jamMasuk string) (*rawatinap.KunjunganRawatInap, error)
+}
+
+func (m *mockRepository) CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+	if m.cekAksesKunjunganRanapFn != nil {
+		return m.cekAksesKunjunganRanapFn(ctx, noRawat, kodeDokter)
+	}
+	return false, nil
 }
 
 func (m *mockRepository) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (string, string, error) {
@@ -303,6 +311,68 @@ func TestService_GetWaktuKeluarTerakhir(t *testing.T) {
 		}
 		if tgl != "2026-11-12" || jam != "15:00:00" {
 			t.Fatalf("expected (2026-11-12, 15:00:00), got (%q, %q)", tgl, jam)
+		}
+	})
+}
+
+func TestService_CekAksesKunjunganRanap(t *testing.T) {
+	log := logger.New()
+
+	t.Run("Fail-closed when kodeDokter is empty without calling repo", func(t *testing.T) {
+		mockRepo := &mockRepository{
+			cekAksesKunjunganRanapFn: func(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+				t.Fatal("repo must not be called when kodeDokter is empty")
+				return false, nil
+			},
+		}
+		svc := rawatinap.NewService(mockRepo, log)
+		allowed, err := svc.CekAksesKunjunganRanap(context.Background(), "2026/09/01/000001", "   ")
+		if err != nil || allowed {
+			t.Fatalf("expected (false, nil), got (%v, %v)", allowed, err)
+		}
+	})
+
+	t.Run("Fail-closed when noRawat is empty without calling repo", func(t *testing.T) {
+		mockRepo := &mockRepository{
+			cekAksesKunjunganRanapFn: func(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+				t.Fatal("repo must not be called when noRawat is empty")
+				return false, nil
+			},
+		}
+		svc := rawatinap.NewService(mockRepo, log)
+		allowed, err := svc.CekAksesKunjunganRanap(context.Background(), "", "D001")
+		if err != nil || allowed {
+			t.Fatalf("expected (false, nil), got (%v, %v)", allowed, err)
+		}
+	})
+
+	t.Run("Trims params and returns repo result", func(t *testing.T) {
+		mockRepo := &mockRepository{
+			cekAksesKunjunganRanapFn: func(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+				if noRawat != "2026/09/01/000001" || kodeDokter != "D001" {
+					t.Fatalf("unexpected params: (%q, %q)", noRawat, kodeDokter)
+				}
+				return true, nil
+			},
+		}
+		svc := rawatinap.NewService(mockRepo, log)
+		allowed, err := svc.CekAksesKunjunganRanap(context.Background(), " 2026/09/01/000001 ", " D001 ")
+		if err != nil || !allowed {
+			t.Fatalf("expected (true, nil), got (%v, %v)", allowed, err)
+		}
+	})
+
+	t.Run("Propagates repository error", func(t *testing.T) {
+		dbErr := errors.New("db error")
+		mockRepo := &mockRepository{
+			cekAksesKunjunganRanapFn: func(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+				return false, dbErr
+			},
+		}
+		svc := rawatinap.NewService(mockRepo, log)
+		allowed, err := svc.CekAksesKunjunganRanap(context.Background(), "2026/09/01/000001", "D001")
+		if allowed || !errors.Is(err, dbErr) {
+			t.Fatalf("expected (false, dbErr), got (%v, %v)", allowed, err)
 		}
 	})
 }

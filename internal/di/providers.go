@@ -17,6 +17,25 @@ import (
 	"erm-dokter/internal/tindakan"
 )
 
+func resolveMaxEditRalanJam(cfg *config.Config) int {
+	if cfg != nil && cfg.MaxEditRekamMedisRalanJam > 0 {
+		return cfg.MaxEditRekamMedisRalanJam
+	}
+	return 24
+}
+
+func resolveMaxEditRanapJam(cfg *config.Config) int {
+	if cfg != nil {
+		if cfg.MaxEditRekamMedisRanapJam > 0 {
+			return cfg.MaxEditRekamMedisRanapJam
+		}
+		if cfg.MaxEditRekamMedisJam > 0 {
+			return cfg.MaxEditRekamMedisJam
+		}
+	}
+	return 48
+}
+
 func ProvideRouteConfig(db *sql.DB, cfg *config.Config, log *logger.Logger) *routes.RouteConfig {
 	apperror.SetLogger(log)
 
@@ -25,7 +44,7 @@ func ProvideRouteConfig(db *sql.DB, cfg *config.Config, log *logger.Logger) *rou
 	rawatJalanSvc := rawatjalan.NewServiceWithConfig(
 		rawatjalan.NewRepository(db),
 		log,
-		cfg.MaxEditRekamMedisJam,
+		resolveMaxEditRalanJam(cfg),
 		cfg.URLAntreanPoli,
 		cfg.KodePenjaminKunciBayar...,
 	)
@@ -48,7 +67,7 @@ func ProvideRouteConfig(db *sql.DB, cfg *config.Config, log *logger.Logger) *rou
 		provideTindakan(tindakanSvc, cfg),
 		provideLaboratorium(db, cfg, log, berkasSvc, rawatJalanSvc, rawatInapSvc, tindakanSvc),
 		provideRadiologi(db, cfg, log, rawatJalanSvc, rawatInapSvc, tindakanSvc),
-		provideBerkasDigital(berkasSvc, cfg),
+		provideBerkasDigital(berkasSvc, cfg, log),
 		provideResumePasien(db, cfg, log, rawatJalanSvc, rawatInapSvc),
 		providePasien(db, cfg, log),
 		provideDiagnosa(db, cfg, log, rawatJalanSvc, rawatInapSvc, masterSvc),

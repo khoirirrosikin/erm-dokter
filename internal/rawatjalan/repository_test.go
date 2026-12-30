@@ -184,6 +184,9 @@ func TestDaftarAntreanDokter_ServiceKey_MergesRujukanAndAppliesPKWindow(t *testi
 	if items[0].JenisAntrean != JenisAntreanRujukan || items[0].KodeDokterRujukan != "DRANDY" {
 		t.Errorf("expected first item to be Rujukan (08:00:00), got %+v", items[0])
 	}
+	if items[0].JenisKelamin != "L" {
+		t.Errorf("expected raw jenis_kelamin 'L', got %q", items[0].JenisKelamin)
+	}
 	if items[1].JenisAntrean != JenisAntreanTidakRujukan {
 		t.Errorf("expected second item to be Bukan Rujukan (08:30:00), got %+v", items[1])
 	}
@@ -471,7 +474,7 @@ func TestDetailKunjunganAndRiwayat_PushesPredicatesIntoUnionBranches(t *testing.
 		}
 	})
 
-	t.Run("RiwayatKunjunganPasien pushes r.no_rkm_medis into both UNION ALL branches", func(t *testing.T) {
+	t.Run("RiwayatKunjunganPasien queries reg_periksa directly without duplicate UNION ALL", func(t *testing.T) {
 		db, drv := openStubRawatJalanDB(t, func(_ string, _ []driver.NamedValue) (driver.Rows, error) {
 			return &stubRows{
 				cols: kunjunganColumns,
@@ -488,15 +491,20 @@ func TestDetailKunjunganAndRiwayat_PushesPredicatesIntoUnionBranches(t *testing.
 		}
 
 		calls := drv.getCalls()
-		parts := strings.Split(calls[0].query, "UNION ALL")
-		if len(parts) != 2 {
-			t.Fatalf("expected 2 UNION ALL branches, got:\n%s", calls[0].query)
+		if len(calls) != 1 {
+			t.Fatalf("expected 1 query, got %d", len(calls))
 		}
-		if !strings.Contains(parts[0], "WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?") ||
-			!strings.Contains(parts[1], "WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?") {
-			t.Errorf("expected pushed r.no_rkm_medis predicate with COALESCE(r.stts, '') in both UNION ALL branches:\n%s", calls[0].query)
+		q := calls[0].query
+		if strings.Contains(q, "UNION ALL") {
+			t.Errorf("expected RiwayatKunjunganPasien to query reg_periksa directly without UNION ALL:\n%s", q)
 		}
-		if len(calls[0].args) != 2 || calls[0].args[0].Value != "000123" || calls[0].args[1].Value != "000123" {
+		if !strings.Contains(q, "WHERE COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?") {
+			t.Errorf("expected COALESCE(r.stts, '') <> 'Batal' AND r.no_rkm_medis = ?:\n%s", q)
+		}
+		if !strings.Contains(q, "COALESCE(NULLIF(p.alamat, ''), r.almt_pj, '') AS alamat") {
+			t.Errorf("expected alamat fallback expression:\n%s", q)
+		}
+		if len(calls[0].args) != 1 || calls[0].args[0].Value != "000123" {
 			t.Errorf("unexpected args: %+v", calls[0].args)
 		}
 	})
@@ -704,6 +712,89 @@ func TestDaftarAntreanDokter_OutOfBoundsShortCircuitAndLimitClamp(t *testing.T) 
 		}
 		if nonRujukanLimit != 3 || rujukanLimit != 2 {
 			t.Errorf("expected clamped limits (nonRujukan=3, rujukan=2), got (%d, %d)", nonRujukanLimit, rujukanLimit)
+		}
+	})
+
+	t.Run("Uses CAST AS CHAR for enum sort, status_bayar filter, consistent INNER JOIN pasien and LEFT JOIN rujukan", func(t *testing.T) {
+		db, drv := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			switch {
+			case strings.HasPrefix(query, "SELECT COUNT(*)"):
+				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(1)}}}, nil
+			default:
+				return &stubRows{
+					cols: kunjunganColumns,
+					data: [][]driver.Value{
+						sampleKunjunganRow("2026/04/22/000001", "2026-04-22", "08:00:00", "A", "BPJS", "Rujukan", "INT", "DR001"),
+					},
+				}, nil
+			}
+		})
+		repo := NewRepository(db)
+		filter := FilterAntreanDokter{
+			Tanggal:     "2026-04-22,2026-04-22",
+			StatusBayar: StatusBayarSudah,
+			OrderBy:     "status_pemeriksaan",
+			SortOrder:   "ASC",
+			Page:        1,
+			Limit:       20,
+		}
+		if _, _, err := repo.DaftarAntreanDokter(context.Background(), "DR001", filter); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var sawCountBukan, sawCountRujukan, sawPageBukan, sawPageRujukan bool
+		for _, c := range drv.getCalls() {
+			if !strings.Contains(c.query, "r.status_bayar = ?") {
+				t.Errorf("expected status_bayar filter in query: %s", c.query)
+			}
+			if !strings.Contains(c.query, "INNER JOIN pasien p ON r.no_rkm_medis = p.no_rkm_medis") {
+				t.Errorf("expected INNER JOIN pasien in query: %s", c.query)
+			}
+			if strings.HasPrefix(c.query, "SELECT COUNT(*) FROM reg_periksa r") {
+				sawCountBukan = true
+			}
+			if strings.HasPrefix(c.query, "SELECT COUNT(*) FROM rujukan_internal_poli rip") {
+				sawCountRujukan = true
+			}
+			if strings.Contains(c.query, ") AS page_r") {
+				sawPageBukan = true
+				if !strings.Contains(c.query, "CAST(r.stts AS CHAR) ASC") {
+					t.Errorf("expected CAST(r.stts AS CHAR) in ORDER BY: %s", c.query)
+				}
+			}
+			if strings.Contains(c.query, ") AS page_rip") {
+				sawPageRujukan = true
+				if !strings.Contains(c.query, "LEFT JOIN poliklinik pol_rip ON rip.kd_poli = pol_rip.kd_poli") ||
+					!strings.Contains(c.query, "LEFT JOIN dokter d_rip ON rip.kd_dokter = d_rip.kd_dokter") {
+					t.Errorf("expected LEFT JOIN pol_rip and d_rip in rujukan query: %s", c.query)
+				}
+			}
+		}
+		if !sawCountBukan || !sawCountRujukan || !sawPageBukan || !sawPageRujukan {
+			t.Errorf("missing expected queries: countBukan=%v countRujukan=%v pageBukan=%v pageRujukan=%v",
+				sawCountBukan, sawCountRujukan, sawPageBukan, sawPageRujukan)
+		}
+
+		if got := buildAntreanOrderClause("status_bayar", "DESC", false); !strings.Contains(got, "CAST(r.status_bayar AS CHAR) DESC") {
+			t.Errorf("expected CAST(r.status_bayar AS CHAR) DESC, got %s", got)
+		}
+	})
+
+	t.Run("Guards merge branch against excessive innerLimit OOM", func(t *testing.T) {
+		db, _ := openStubRawatJalanDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+			if strings.HasPrefix(query, "SELECT COUNT(*)") {
+				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(50000)}}}, nil
+			}
+			t.Errorf("should not execute row query when innerLimit exceeds safe cap")
+			return &stubRows{cols: kunjunganColumns}, nil
+		})
+		repo := NewRepository(db)
+		filter := FilterAntreanDokter{
+			Tanggal: "2026-04-22,2026-04-22",
+			Page:    50,
+			Limit:   1000,
+		}
+		if _, _, err := repo.DaftarAntreanDokter(context.Background(), "", filter); err == nil {
+			t.Fatal("expected error when unsanitized filter requests excessive merge window")
 		}
 	})
 }

@@ -142,6 +142,10 @@ func (h *Handler) DetailHasilRadiologi(w http.ResponseWriter, r *http.Request) {
 		apperror.HandleError(w, err)
 		return
 	}
+	if data == nil {
+		apperror.HandleError(w, apperror.NewNotFoundError("Data hasil pemeriksaan radiologi tidak ditemukan"))
+		return
+	}
 
 	data.Id = idRadiologi
 	if encNoRawat, err := crypto.Encrypt(data.NoRawat, h.encryptionKey); err == nil {
@@ -172,14 +176,14 @@ func (h *Handler) SimpanPermintaanRadiologi(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan radiologi tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.Validate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan radiologi tidak sesuai dengan ID kunjungan"))
 		return
 	}
 
@@ -302,8 +306,9 @@ func (h *Handler) DetailPermintaanRadiologi(w http.ResponseWriter, r *http.Reque
 
 	if data != nil {
 		middleware.SetLogRef(w, middleware.HeaderLogNoRawat, data.NoRawat)
+		h.encryptDetailPermintaanRadiologi(data)
+		data.NoPermintaan = idPermintaan
 	}
-	h.encryptDetailPermintaanRadiologi(data)
 	response.Success(w, "Berhasil mengambil detail permintaan radiologi", data)
 }
 
@@ -335,14 +340,14 @@ func (h *Handler) UpdatePermintaanRadiologi(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan radiologi tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.Validate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat permintaan radiologi tidak sesuai dengan ID kunjungan"))
 		return
 	}
 
@@ -363,7 +368,11 @@ func (h *Handler) UpdatePermintaanRadiologi(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	h.encryptDetailPermintaanRadiologi(data)
+	if data != nil {
+		middleware.SetLogRef(w, middleware.HeaderLogNoPermintaan, data.NoPermintaan)
+		h.encryptDetailPermintaanRadiologi(data)
+		data.NoPermintaan = idPermintaan
+	}
 	response.Success(w, "Berhasil memperbarui permintaan radiologi", data)
 }
 
@@ -406,7 +415,7 @@ func (h *Handler) HapusPermintaanRadiologi(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *Handler) decryptPermintaanPayload(req *SimpanPermintaanRadiologiRequest) error {
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
 
 	for i := range req.Pemeriksaan {
@@ -424,7 +433,7 @@ func (h *Handler) decryptPermintaanPayload(req *SimpanPermintaanRadiologiRequest
 	}
 
 	if len(valErrs) > 0 {
-		return valErrs
+		return apperror.NewValidationError(valErrs)
 	}
 	return nil
 }

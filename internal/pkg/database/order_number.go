@@ -23,7 +23,7 @@ type OrderNumberSpec struct {
 
 var (
 	OrderSpecResep     = OrderNumberSpec{Table: "resep_obat", Column: "no_resep", CodePrefix: ""}
-	OrderSpecRadiologi = OrderNumberSpec{Table: "permintaan_radiologi", Column: "noorder", CodePrefix: "RAD"}
+	OrderSpecRadiologi = OrderNumberSpec{Table: "permintaan_radiologi", Column: "noorder", CodePrefix: "PR"}
 	OrderSpecLabPK     = OrderNumberSpec{Table: "permintaan_lab", Column: "noorder", CodePrefix: "PK"}
 	OrderSpecLabPA     = OrderNumberSpec{Table: "permintaan_labpa", Column: "noorder", CodePrefix: "PA"}
 	OrderSpecLabMB     = OrderNumberSpec{Table: "permintaan_labmb", Column: "noorder", CodePrefix: "MB"}
@@ -110,8 +110,8 @@ func GenerateDailyOrderNumber(
 	maxOrder := prefix + "9999"
 
 	query := fmt.Sprintf(
-		`SELECT %s FROM %s WHERE %s BETWEEN ? AND ? AND CHAR_LENGTH(%s) = ? ORDER BY %s DESC LIMIT 1`,
-		spec.Column, spec.Table, spec.Column, spec.Column, spec.Column,
+		`SELECT %s FROM %s WHERE %s BETWEEN ? AND ? AND CHAR_LENGTH(%s) = ? AND RIGHT(%s, 4) REGEXP '^[0-9]{4}$' ORDER BY %s DESC LIMIT 1`,
+		spec.Column, spec.Table, spec.Column, spec.Column, spec.Column, spec.Column,
 	)
 
 	var lastToday string

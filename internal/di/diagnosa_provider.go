@@ -30,6 +30,7 @@ func provideDiagnosa(
 		cfg.EKLAIMDefaultCoderNIK,
 		15*time.Second,
 	)
-	svc := diagnosa.NewService(repo, rawatJalanSvc, rawatInapSvc, masterSvc, eklaimClient, cfg.MaxEditRekamMedisJam, log)
+	svc := diagnosa.NewService(repo, rawatJalanSvc, rawatInapSvc, masterSvc, eklaimClient, resolveMaxEditRanapJam(cfg), log)
+	svc.SetMaxEditRalanJam(resolveMaxEditRalanJam(cfg))
 	return diagnosa.NewHandler(svc, cfg.EncryptionKey)
 }

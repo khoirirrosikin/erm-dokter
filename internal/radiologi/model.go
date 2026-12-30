@@ -3,8 +3,10 @@ package radiologi
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
@@ -23,7 +25,7 @@ func (id IdHasilRadiologi) CompositeKey() string {
 
 func ParseIdHasilRadiologi(decryptedKey string) (IdHasilRadiologi, error) {
 	parts := strings.Split(decryptedKey, "~")
-	if len(parts) != 4 {
+	if len(parts) != 4 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" || strings.TrimSpace(parts[3]) == "" {
 		return IdHasilRadiologi{}, errors.New("format ID hasil radiologi tidak valid")
 	}
 	return IdHasilRadiologi{
@@ -91,19 +93,35 @@ func (f *FilterRiwayatRadiologi) Sanitize() {
 	f.Tanggal = strings.TrimSpace(f.Tanggal)
 }
 
-func (f FilterRiwayatRadiologi) Offset() int {
-	return (f.Page - 1) * f.Limit
+func safePaginationOffset(page, limit int) int {
+	if page <= 1 || limit <= 0 {
+		return 0
+	}
+	p := int64(page - 1)
+	l := int64(limit)
+	if p > math.MaxInt64/l {
+		return math.MaxInt
+	}
+	offset := p * l
+	if offset > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(offset)
 }
 
-func (f FilterRiwayatRadiologi) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterRiwayatRadiologi) Offset() int {
+	return safePaginationOffset(f.Page, f.Limit)
+}
+
+func (f FilterRiwayatRadiologi) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if f.Tanggal != "" {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -127,7 +145,7 @@ type PemeriksaanRadiologiItem struct {
 	IdTindakan   string  `json:"id_tindakan"`
 	KodeTindakan string  `json:"kode_tindakan"`
 	NamaTindakan string  `json:"nama_tindakan"`
-	Biaya        float64 `json:"biaya,omitempty"`
+	Biaya        float64 `json:"biaya"`
 	StatusBayar  string  `json:"status_bayar"`
 }
 
@@ -135,6 +153,8 @@ type DetailPermintaanRadiologi struct {
 	PermintaanRadiologiHeader
 	Pemeriksaan []PemeriksaanRadiologiItem `json:"pemeriksaan"`
 }
+
+const MaxPemeriksaanRadiologiPerRequest = 200
 
 type ItemPemeriksaanRadiologiRequest struct {
 	IdTindakan   string `json:"id_tindakan"`
@@ -173,8 +193,8 @@ func (req *SimpanPermintaanRadiologiRequest) Sanitize() {
 	}
 }
 
-func (req SimpanPermintaanRadiologiRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req SimpanPermintaanRadiologiRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if req.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
@@ -199,33 +219,35 @@ func (req SimpanPermintaanRadiologiRequest) Validate() apperror.ValidationError 
 		}
 	}
 
-	if len(req.InformasiTambahan) > 60 {
+	if utf8.RuneCountInString(req.InformasiTambahan) > 60 {
 		errs["informasi_tambahan"] = "Informasi tambahan maksimal 60 karakter"
 	}
 
-	if len(req.DiagnosaKlinis) > 80 {
+	if utf8.RuneCountInString(req.DiagnosaKlinis) > 80 {
 		errs["diagnosa_klinis"] = "Diagnosa klinis maksimal 80 karakter"
 	}
 
 	if len(req.Pemeriksaan) == 0 {
 		errs["pemeriksaan"] = "Pemeriksaan radiologi minimal harus memilih 1 tindakan"
-	}
-
-	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
-	for i, item := range req.Pemeriksaan {
-		if item.IdTindakan == "" {
-			errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: ID tindakan wajib diisi", i+1)
-			continue
+	} else if len(req.Pemeriksaan) > MaxPemeriksaanRadiologiPerRequest {
+		errs["pemeriksaan"] = fmt.Sprintf("Jumlah pemeriksaan radiologi maksimal %d item", MaxPemeriksaanRadiologiPerRequest)
+	} else {
+		seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
+		for i, item := range req.Pemeriksaan {
+			if item.IdTindakan == "" {
+				errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: ID tindakan wajib diisi", i+1)
+				continue
+			}
+			if seenTindakan[item.IdTindakan] {
+				errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: Tindakan radiologi tidak boleh duplikat", i+1)
+				continue
+			}
+			seenTindakan[item.IdTindakan] = true
 		}
-		if seenTindakan[item.IdTindakan] {
-			errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: Tindakan radiologi tidak boleh duplikat", i+1)
-			continue
-		}
-		seenTindakan[item.IdTindakan] = true
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -250,11 +272,11 @@ func (f *FilterRiwayatPermintaanRadiologi) Sanitize() {
 }
 
 func (f FilterRiwayatPermintaanRadiologi) Offset() int {
-	return (f.Page - 1) * f.Limit
+	return safePaginationOffset(f.Page, f.Limit)
 }
 
-func (f FilterRiwayatPermintaanRadiologi) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterRiwayatPermintaanRadiologi) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if f.Tanggal != "" {
 		parts := strings.Split(f.Tanggal, ",")
@@ -276,7 +298,7 @@ func (f FilterRiwayatPermintaanRadiologi) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

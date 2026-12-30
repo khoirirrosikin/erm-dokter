@@ -196,8 +196,8 @@ func TestSimpanRujukanInternal_CannotReferToSelf(t *testing.T) {
 	svc := NewService(&mockRepository{}, &mockRawatJalanService{}, 48, log)
 
 	_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR001")
-	var valErr apperror.ValidationError
-	if !errors.As(err, &valErr) || valErr["id_tujuan"] == "" {
+	var valErr *apperror.ValidationError
+	if !errors.As(err, &valErr) || valErr.Fields["id_tujuan"] == "" {
 		t.Fatalf("expected validation error on id_tujuan, got %v", err)
 	}
 }
@@ -252,8 +252,8 @@ func TestSimpanRujukanInternal_AuthorizationAndRules(t *testing.T) {
 		svc := NewService(&mockRepository{}, rjSvc, 48, log)
 
 		_, err := svc.SimpanRujukanInternal(context.Background(), "DR002", "2026/04/22/000001", "UMU", "DR001")
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["id_tujuan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["id_tujuan"] == "" {
 			t.Fatalf("expected validation error when referring back to main DPJP, got %v", err)
 		}
 	})
@@ -264,8 +264,8 @@ func TestSimpanRujukanInternal_AuthorizationAndRules(t *testing.T) {
 		svc := NewService(repo, rjSvc, 48, log)
 
 		_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "NONAKTIF", "DR002")
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["id_tujuan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["id_tujuan"] == "" {
 			t.Fatalf("expected validation error for inactive poli/dokter, got %v", err)
 		}
 	})
@@ -278,8 +278,8 @@ func TestSimpanRujukanInternal_AuthorizationAndRules(t *testing.T) {
 		svc := NewService(repo, rjSvc, 48, log)
 
 		_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR002")
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["id_tujuan"] != "Tujuan rujukan sudah dipilih" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["id_tujuan"] != "Tujuan rujukan sudah dipilih" {
 			t.Fatalf("expected 1062 race mapped to ValidationError, got %v", err)
 		}
 	})
@@ -306,8 +306,8 @@ func TestSimpanRujukanInternal_DuplicateAndWindowAndBPJS(t *testing.T) {
 		svc := NewService(repo, rjSvc, 48, log)
 
 		_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR002")
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["id_tujuan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["id_tujuan"] == "" {
 			t.Fatalf("expected validation error, got %v", err)
 		}
 	})
@@ -343,6 +343,44 @@ func TestSimpanRujukanInternal_DuplicateAndWindowAndBPJS(t *testing.T) {
 		var bErr *apperror.BusinessError
 		if !errors.As(err, &bErr) {
 			t.Fatalf("expected BusinessError when UMU configured in KODE_PENJAMIN_KUNCI_BAYAR, got %v", err)
+		}
+	})
+
+	t.Run("Default maxEditJam fallback is 24 hours (SATUSEHAT Ralan)", func(t *testing.T) {
+		expired25h := time.Now().Add(-25 * time.Hour)
+		rjSvc := &mockRawatJalanService{
+			tglReg: expired25h.Format("2006-01-02"),
+			jamReg: expired25h.Format("15:04:05"),
+			exists: true,
+		}
+		svc := NewService(&mockRepository{}, rjSvc, 0, log)
+
+		_, err := svc.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR002")
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) || forbidden.Message != "Rujukan internal tidak dapat disimpan, melebihi batas 24 jam" {
+			t.Fatalf("expected 24h ForbiddenError on default fallback, got %v", err)
+		}
+	})
+
+	t.Run("Refetch error is propagated and empty refetch returns constructed valid item instead of (nil, nil)", func(t *testing.T) {
+		refetchErr := errors.New("refetch timeout")
+		repoErr := &mockRepository{rujukanErr: refetchErr}
+		rjSvc := &mockRawatJalanService{tglReg: today, jamReg: "08:00:00", exists: true, dpjpUtama: "DR001"}
+		svcErr := NewService(repoErr, rjSvc, 24, log)
+
+		got, err := svcErr.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR002")
+		if !errors.Is(err, refetchErr) || got != nil {
+			t.Fatalf("expected refetch error propagated, got=(%+v, %v)", got, err)
+		}
+
+		repoEmpty := &mockRepository{rujukanList: []RujukanInternal{}}
+		svcEmpty := NewService(repoEmpty, rjSvc, 24, log)
+		got2, err2 := svcEmpty.SimpanRujukanInternal(context.Background(), "DR001", "2026/04/22/000001", "INT", "DR002")
+		if err2 != nil || got2 == nil {
+			t.Fatalf("expected constructed non-nil item, got=(%+v, %v)", got2, err2)
+		}
+		if got2.NoRawat != "2026/04/22/000001" || got2.KodePoli != "INT" || got2.KodeDokter != "DR002" {
+			t.Fatalf("unexpected constructed item: %+v", got2)
 		}
 	})
 }
@@ -401,7 +439,7 @@ func TestHapusRujukanInternal_AuthorizationAndClinicalLock(t *testing.T) {
 		}
 	})
 
-	t.Run("Blocked when target consulting doctor already filled SOAPIE, Penilaian Medis, or Resep", func(t *testing.T) {
+	t.Run("Blocked when target consulting doctor already filled clinical records or orders", func(t *testing.T) {
 		repo := &mockRepository{aktivitasKonsul: true}
 		rjSvc := &mockRawatJalanService{tglReg: today, jamReg: "08:00:00", exists: true, dpjpUtama: "DR001"}
 		svc := NewService(repo, rjSvc, 48, log)
@@ -410,6 +448,10 @@ func TestHapusRujukanInternal_AuthorizationAndClinicalLock(t *testing.T) {
 		var forbidden *apperror.ForbiddenError
 		if !errors.As(err, &forbidden) {
 			t.Fatalf("expected ForbiddenError when target doctor already filled clinical records, got %v", err)
+		}
+		wantMsg := "Rujukan internal tidak dapat dihapus karena dokter tujuan sudah mengisi pemeriksaan, penilaian medis, resume pasien, resep, laboratorium, atau radiologi"
+		if forbidden.Message != wantMsg {
+			t.Errorf("expected forbidden message %q, got %q", wantMsg, forbidden.Message)
 		}
 		if repo.hapusCalledWith.noRawat != "" {
 			t.Fatal("expected HapusRujukanInternal repo NOT to be called when clinical records exist")

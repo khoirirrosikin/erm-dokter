@@ -160,14 +160,17 @@ func (h *Handler) DetailResep(w http.ResponseWriter, r *http.Request) {
 		apperror.HandleError(w, err)
 		return
 	}
-
-	if resep != nil {
-		middleware.SetLogRef(w, middleware.HeaderLogNoRawat, resep.NoRawat)
+	if resep == nil {
+		apperror.HandleError(w, apperror.NewNotFoundError("Resep obat tidak ditemukan"))
+		return
 	}
+
+	middleware.SetLogRef(w, middleware.HeaderLogNoRawat, resep.NoRawat)
 
 	listResep := []Resep{*resep}
 	h.encryptResepResponse(listResep, "")
 	*resep = listResep[0]
+	resep.Id = idResep
 
 	response.Success(w, "Berhasil mengambil detail resep obat", resep)
 }
@@ -194,14 +197,14 @@ func (h *Handler) SimpanResep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat resep tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.Validate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat resep tidak sesuai dengan ID kunjungan"))
 		return
 	}
 
@@ -260,14 +263,14 @@ func (h *Handler) UpdateResep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.NoRawat != noRawatURL {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat resep tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.SanitizeForUpdate()
 	if errs := req.ValidateForUpdate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawatURL {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat resep tidak sesuai dengan ID kunjungan"))
 		return
 	}
 
@@ -293,6 +296,7 @@ func (h *Handler) UpdateResep(w http.ResponseWriter, r *http.Request) {
 		listResep := []Resep{*resep}
 		h.encryptResepResponse(listResep, idKunjungan)
 		*resep = listResep[0]
+		resep.Id = idResep
 	}
 
 	response.Success(w, "Berhasil memperbarui resep obat", resep)
@@ -336,7 +340,7 @@ func (h *Handler) HapusResep(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) decryptObatPayload(req *SimpanResepRequest) error {
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 
 	seenDokter := make(map[string]bool, len(req.ResepDokter))
 	for i := range req.ResepDokter {
@@ -371,7 +375,7 @@ func (h *Handler) decryptObatPayload(req *SimpanResepRequest) error {
 	}
 
 	if len(valErrs) > 0 {
-		return valErrs
+		return apperror.NewValidationError(valErrs)
 	}
 	return nil
 }

@@ -2,8 +2,10 @@ package resep
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
@@ -16,10 +18,10 @@ type Resep struct {
 	NoRawat            string               `json:"no_rawat"`
 	TanggalPeresepan   string               `json:"tanggal_peresepan"`
 	JamPeresepan       string               `json:"jam_peresepan"`
-	TanggalPerawatan   string               `json:"tanggal_perawatan,omitempty"`
-	JamPerawatan       string               `json:"jam_perawatan,omitempty"`
-	TanggalPenyerahan  string               `json:"tanggal_penyerahan,omitempty"`
-	JamPenyerahan      string               `json:"jam_penyerahan,omitempty"`
+	TanggalPerawatan   string               `json:"tanggal_perawatan"`
+	JamPerawatan       string               `json:"jam_perawatan"`
+	TanggalPenyerahan  string               `json:"tanggal_penyerahan"`
+	JamPenyerahan      string               `json:"jam_penyerahan"`
 	Status             string               `json:"status"`
 	KodeDokter         string               `json:"kode_dokter"`
 	NamaDokter         string               `json:"nama_dokter"`
@@ -78,16 +80,28 @@ func (f *FilterDaftarResep) Sanitize() {
 }
 
 func (f FilterDaftarResep) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := int64(f.Page - 1)
+	l := int64(f.Limit)
+	if p > math.MaxInt64/l {
+		return math.MaxInt
+	}
+	offset := p * l
+	if offset > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(offset)
 }
 
-func (f FilterDaftarResep) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterDaftarResep) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if f.Tanggal != "" {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -101,6 +115,13 @@ type MetodeRacik struct {
 	Nama string `json:"nama"`
 }
 
+const (
+	MaxJumlahObatPerItem    = 100000
+	MaxItemObatPerRequest   = 200
+	MaxRacikanPerRequest    = 99
+	MaxDetailObatPerRacikan = 200
+)
+
 type ItemObatInput struct {
 	IdObat   string  `json:"id_obat"`
 	KodeObat string  `json:"-"`
@@ -111,12 +132,16 @@ func (i *ItemObatInput) Sanitize() {
 	i.IdObat = strings.TrimSpace(i.IdObat)
 }
 
-func (i ItemObatInput) Validate(prefix, label string, errs apperror.ValidationError) {
+func (i ItemObatInput) Validate(prefix, label string, errs map[string]string) {
 	if i.IdObat == "" {
 		errs[prefix+".id_obat"] = fmt.Sprintf("%s: ID obat wajib diisi", label)
 	}
-	if i.Jumlah <= 0 {
+	if math.IsNaN(i.Jumlah) || math.IsInf(i.Jumlah, 0) {
+		errs[prefix+".jumlah"] = fmt.Sprintf("%s: Jumlah obat harus berupa angka valid", label)
+	} else if i.Jumlah <= 0 {
 		errs[prefix+".jumlah"] = fmt.Sprintf("%s: Jumlah obat harus lebih dari 0", label)
+	} else if i.Jumlah > MaxJumlahObatPerItem {
+		errs[prefix+".jumlah"] = fmt.Sprintf("%s: Jumlah obat maksimal %d", label, MaxJumlahObatPerItem)
 	}
 }
 
@@ -193,8 +218,8 @@ func (r *SimpanResepRequest) SanitizeForUpdate() {
 	r.sanitizeCommon()
 }
 
-func (r *SimpanResepRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *SimpanResepRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
@@ -224,13 +249,13 @@ func (r *SimpanResepRequest) Validate() apperror.ValidationError {
 	r.validateItems(errs)
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
 
-func (r *SimpanResepRequest) ValidateForUpdate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *SimpanResepRequest) ValidateForUpdate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
@@ -277,49 +302,89 @@ func (r *SimpanResepRequest) ValidateForUpdate() apperror.ValidationError {
 	r.validateItems(errs)
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
 
-func (r *SimpanResepRequest) validateItems(errs apperror.ValidationError) {
+func (r *SimpanResepRequest) validateItems(errs map[string]string) {
 	if len(r.ResepDokter) == 0 && len(r.ResepRacikan) == 0 {
 		errs["resep"] = "Resep obat harus memiliki minimal 1 obat non-racikan atau obat racikan"
 	}
+	if len(r.ResepDokter) > MaxItemObatPerRequest {
+		errs["resep_dokter"] = fmt.Sprintf("Jumlah obat non-racikan maksimal %d item", MaxItemObatPerRequest)
+	}
+	if len(r.ResepRacikan) > MaxRacikanPerRequest {
+		errs["resep_racikan"] = fmt.Sprintf("Jumlah resep racikan maksimal %d racikan", MaxRacikanPerRequest)
+	}
 
-	seenObatDokter := make(map[string]bool, len(r.ResepDokter))
-	for i, rd := range r.ResepDokter {
-		prefix := fmt.Sprintf("resep_dokter[%d]", i)
-		label := fmt.Sprintf("Obat ke-%d", i+1)
-		rd.ItemObatInput.Validate(prefix, label, errs)
-		if rd.IdObat != "" {
-			if seenObatDokter[rd.IdObat] {
-				errs[prefix+".id_obat"] = fmt.Sprintf("%s: Obat tidak boleh duplikat dalam daftar non-racikan", label)
-			} else {
-				seenObatDokter[rd.IdObat] = true
+	totalItemObat := len(r.ResepDokter)
+	for _, rr := range r.ResepRacikan {
+		totalItemObat += len(rr.Detail)
+		if totalItemObat > MaxItemObatPerRequest {
+			break
+		}
+	}
+	if totalItemObat > MaxItemObatPerRequest {
+		errs["resep"] = fmt.Sprintf("Total item obat per resep maksimal %d item", MaxItemObatPerRequest)
+	}
+
+	if len(r.ResepDokter) <= MaxItemObatPerRequest {
+		seenObatDokter := make(map[string]bool, len(r.ResepDokter))
+		for i, rd := range r.ResepDokter {
+			prefix := fmt.Sprintf("resep_dokter[%d]", i)
+			label := fmt.Sprintf("Obat ke-%d", i+1)
+			rd.ItemObatInput.Validate(prefix, label, errs)
+			if rd.IdObat != "" {
+				if seenObatDokter[rd.IdObat] {
+					errs[prefix+".id_obat"] = fmt.Sprintf("%s: Obat tidak boleh duplikat dalam daftar non-racikan", label)
+				} else {
+					seenObatDokter[rd.IdObat] = true
+				}
+			}
+			if rd.AturanPakai == "" {
+				errs[prefix+".aturan_pakai"] = fmt.Sprintf("%s: Aturan pakai wajib diisi", label)
+			} else if utf8.RuneCountInString(rd.AturanPakai) > 150 {
+				errs[prefix+".aturan_pakai"] = fmt.Sprintf("%s: Aturan pakai maksimal 150 karakter", label)
 			}
 		}
-		if rd.AturanPakai == "" {
-			errs[prefix+".aturan_pakai"] = fmt.Sprintf("%s: Aturan pakai wajib diisi", label)
-		}
+	}
+
+	if len(r.ResepRacikan) > MaxRacikanPerRequest {
+		return
 	}
 
 	for i, rr := range r.ResepRacikan {
 		prefix := fmt.Sprintf("resep_racikan[%d]", i)
 		if rr.NamaRacik == "" {
 			errs[prefix+".nama_racik"] = fmt.Sprintf("Racikan ke-%d: Nama racikan wajib diisi", i+1)
+		} else if utf8.RuneCountInString(rr.NamaRacik) > 100 {
+			errs[prefix+".nama_racik"] = fmt.Sprintf("Racikan ke-%d: Nama racikan maksimal 100 karakter", i+1)
 		}
 		if rr.KodeRacik == "" {
 			errs[prefix+".kode_racik"] = fmt.Sprintf("Racikan ke-%d: Metode/kode racik wajib diisi", i+1)
+		} else if utf8.RuneCountInString(rr.KodeRacik) > 3 {
+			errs[prefix+".kode_racik"] = fmt.Sprintf("Racikan ke-%d: Metode/kode racik maksimal 3 karakter", i+1)
 		}
 		if rr.JumlahRacikan <= 0 {
 			errs[prefix+".jumlah_racikan"] = fmt.Sprintf("Racikan ke-%d: Jumlah racikan harus lebih dari 0", i+1)
+		} else if rr.JumlahRacikan > math.MaxInt32 {
+			errs[prefix+".jumlah_racikan"] = fmt.Sprintf("Racikan ke-%d: Jumlah racikan maksimal %d", i+1, math.MaxInt32)
 		}
 		if rr.AturanPakai == "" {
 			errs[prefix+".aturan_pakai"] = fmt.Sprintf("Racikan ke-%d: Aturan pakai wajib diisi", i+1)
+		} else if utf8.RuneCountInString(rr.AturanPakai) > 150 {
+			errs[prefix+".aturan_pakai"] = fmt.Sprintf("Racikan ke-%d: Aturan pakai maksimal 150 karakter", i+1)
+		}
+		if utf8.RuneCountInString(rr.Keterangan) > 50 {
+			errs[prefix+".keterangan"] = fmt.Sprintf("Racikan ke-%d: Keterangan maksimal 50 karakter", i+1)
 		}
 		if len(rr.Detail) == 0 {
 			errs[prefix+".detail"] = fmt.Sprintf("Racikan ke-%d: Komposisi obat racikan minimal harus memiliki 1 bahan", i+1)
+			continue
+		}
+		if len(rr.Detail) > MaxDetailObatPerRacikan {
+			errs[prefix+".detail"] = fmt.Sprintf("Racikan ke-%d: Komposisi obat racikan maksimal %d bahan", i+1, MaxDetailObatPerRacikan)
 			continue
 		}
 
@@ -328,6 +393,9 @@ func (r *SimpanResepRequest) validateItems(errs apperror.ValidationError) {
 			detailPrefix := fmt.Sprintf("%s.detail[%d]", prefix, j)
 			detailLabel := fmt.Sprintf("Racikan ke-%d bahan ke-%d", i+1, j+1)
 			d.ItemObatInput.Validate(detailPrefix, detailLabel, errs)
+			if utf8.RuneCountInString(d.Kandungan) > 10 {
+				errs[detailPrefix+".kandungan"] = fmt.Sprintf("%s: Kandungan maksimal 10 karakter", detailLabel)
+			}
 			if d.IdObat != "" {
 				if seenBahanRacikan[d.IdObat] {
 					errs[detailPrefix+".id_obat"] = fmt.Sprintf("%s: Bahan obat tidak boleh duplikat dalam satu racikan", detailLabel)

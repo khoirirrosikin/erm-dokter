@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared/apperror"
 )
@@ -17,14 +18,14 @@ type HasilLabPA struct {
 }
 
 type DataKlinisJaringanPA struct {
-	PengambilanBahan     string `json:"pengambilan_bahan,omitempty"`
-	DiperolehDengan      string `json:"diperoleh_dengan,omitempty"`
-	LokasiJaringan       string `json:"lokasi_jaringan,omitempty"`
-	DiawetkanDengan      string `json:"diawetkan_dengan,omitempty"`
-	PernahDilakukanDi    string `json:"pernah_dilakukan_di,omitempty"`
-	TanggalPASebelumnya  string `json:"tanggal_pa_sebelumnya,omitempty"`
-	NomorPASebelumnya    string `json:"nomor_pa_sebelumnya,omitempty"`
-	DiagnosaPASebelumnya string `json:"diagnosa_pa_sebelumnya,omitempty"`
+	PengambilanBahan     string `json:"pengambilan_bahan"`
+	DiperolehDengan      string `json:"diperoleh_dengan"`
+	LokasiJaringan       string `json:"lokasi_jaringan"`
+	DiawetkanDengan      string `json:"diawetkan_dengan"`
+	PernahDilakukanDi    string `json:"pernah_dilakukan_di"`
+	TanggalPASebelumnya  string `json:"tanggal_pa_sebelumnya"`
+	NomorPASebelumnya    string `json:"nomor_pa_sebelumnya"`
+	DiagnosaPASebelumnya string `json:"diagnosa_pa_sebelumnya"`
 }
 
 func (d *DataKlinisJaringanPA) Sanitize(tanggalPermintaan string) {
@@ -44,28 +45,28 @@ func (d *DataKlinisJaringanPA) Sanitize(tanggalPermintaan string) {
 	d.DiagnosaPASebelumnya = strings.TrimSpace(d.DiagnosaPASebelumnya)
 }
 
-func (d DataKlinisJaringanPA) Validate(errs apperror.ValidationError) {
-	if len(d.DiperolehDengan) > 40 {
+func (d DataKlinisJaringanPA) Validate(errs map[string]string) {
+	if utf8.RuneCountInString(d.DiperolehDengan) > 40 {
 		errs["diperoleh_dengan"] = "Keterangan diperoleh dengan maksimal 40 karakter"
 	}
-	if len(d.LokasiJaringan) > 40 {
+	if utf8.RuneCountInString(d.LokasiJaringan) > 40 {
 		errs["lokasi_jaringan"] = "Lokasi pengambilan jaringan maksimal 40 karakter"
 	}
-	if len(d.DiawetkanDengan) > 40 {
+	if utf8.RuneCountInString(d.DiawetkanDengan) > 40 {
 		errs["diawetkan_dengan"] = "Keterangan diawetkan dengan maksimal 40 karakter"
 	}
-	if len(d.PernahDilakukanDi) > 100 {
+	if utf8.RuneCountInString(d.PernahDilakukanDi) > 100 {
 		errs["pernah_dilakukan_di"] = "Riwayat faskes PA sebelumnya maksimal 100 karakter"
 	}
-	if len(d.NomorPASebelumnya) > 20 {
+	if utf8.RuneCountInString(d.NomorPASebelumnya) > 20 {
 		errs["nomor_pa_sebelumnya"] = "Nomor PA sebelumnya maksimal 20 karakter"
 	}
-	if len(d.DiagnosaPASebelumnya) > 100 {
+	if utf8.RuneCountInString(d.DiagnosaPASebelumnya) > 100 {
 		errs["diagnosa_pa_sebelumnya"] = "Diagnosa PA sebelumnya maksimal 100 karakter"
 	}
 
 	if d.PengambilanBahan != "" {
-		tglBahan, errBahan := time.Parse("2006-01-02", d.PengambilanBahan)
+		tglBahan, errBahan := time.ParseInLocation("2006-01-02", d.PengambilanBahan, time.Local)
 		if errBahan != nil {
 			errs["pengambilan_bahan"] = "Format tanggal pengambilan bahan harus YYYY-MM-DD"
 		} else {
@@ -78,7 +79,7 @@ func (d DataKlinisJaringanPA) Validate(errs apperror.ValidationError) {
 	}
 
 	if d.TanggalPASebelumnya != "" && d.TanggalPASebelumnya != "0000-00-00" {
-		tglPASblm, errPASblm := time.Parse("2006-01-02", d.TanggalPASebelumnya)
+		tglPASblm, errPASblm := time.ParseInLocation("2006-01-02", d.TanggalPASebelumnya, time.Local)
 		if errPASblm != nil {
 			errs["tanggal_pa_sebelumnya"] = "Format tanggal PA sebelumnya harus YYYY-MM-DD"
 		} else {
@@ -100,7 +101,7 @@ type PemeriksaanLabPAItem struct {
 	IdTindakan   string  `json:"id_tindakan"`
 	KodeTindakan string  `json:"kode_tindakan"`
 	NamaTindakan string  `json:"nama_tindakan"`
-	Biaya        float64 `json:"biaya,omitempty"`
+	Biaya        float64 `json:"biaya"`
 	StatusBayar  string  `json:"status_bayar"`
 }
 
@@ -129,29 +130,31 @@ func (req *SimpanPermintaanLabPARequest) Sanitize() {
 	}
 }
 
-func (req SimpanPermintaanLabPARequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req SimpanPermintaanLabPARequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	req.PermintaanLabHeaderRequest.Validate(errs)
 	req.DataKlinisJaringanPA.Validate(errs)
 
 	if len(req.Pemeriksaan) == 0 {
 		errs["pemeriksaan"] = "Pemeriksaan laboratorium minimal harus memilih 1 tindakan"
-	}
-
-	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
-	for i, item := range req.Pemeriksaan {
-		if item.IdTindakan == "" {
-			errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: ID tindakan wajib diisi", i+1)
-		} else if seenTindakan[item.IdTindakan] {
-			errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: Tindakan laboratorium tidak boleh duplikat", i+1)
-		} else {
-			seenTindakan[item.IdTindakan] = true
+	} else if len(req.Pemeriksaan) > MaxPemeriksaanLabPerRequest {
+		errs["pemeriksaan"] = fmt.Sprintf("Jumlah pemeriksaan laboratorium maksimal %d item", MaxPemeriksaanLabPerRequest)
+	} else {
+		seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
+		for i, item := range req.Pemeriksaan {
+			if item.IdTindakan == "" {
+				errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: ID tindakan wajib diisi", i+1)
+			} else if seenTindakan[item.IdTindakan] {
+				errs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: Tindakan laboratorium tidak boleh duplikat", i+1)
+			} else {
+				seenTindakan[item.IdTindakan] = true
+			}
 		}
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

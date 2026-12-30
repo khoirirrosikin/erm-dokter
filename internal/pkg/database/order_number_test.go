@@ -115,12 +115,12 @@ func TestGenerateDailyOrderNumber_AllSpecsAndFallbackWidths(t *testing.T) {
 			name:        "Radiologi (VARCHAR(15))",
 			spec:        OrderSpecRadiologi,
 			maxColWidth: 15,
-			wantFirst:   "RAD202611120001",
-			lastNormal:  "RAD202611120009",
-			wantNext:    "RAD202611120010",
-			maxReached:  "RAD202611129999",
-			wantFB1:     "RAD261112134509",
-			wantFB2:     "RAD261112134510",
+			wantFirst:   "PR202611120001",
+			lastNormal:  "PR202611120009",
+			wantNext:    "PR202611120010",
+			maxReached:  "PR202611129999",
+			wantFB1:     "PR261112134509",
+			wantFB2:     "PR261112134510",
 		},
 		{
 			name:        "Lab PK (VARCHAR(15))",
@@ -169,8 +169,15 @@ func TestGenerateDailyOrderNumber_AllSpecsAndFallbackWidths(t *testing.T) {
 					if !strings.Contains(query, "CHAR_LENGTH(") {
 						t.Fatalf("query must filter by CHAR_LENGTH: %s", query)
 					}
+					expectedRegexp := fmt.Sprintf("RIGHT(%s, 4) REGEXP '^[0-9]{4}$'", tc.spec.Column)
+					if !strings.Contains(query, expectedRegexp) {
+						t.Fatalf("query must filter 4-digit numeric suffix (%s): %s", expectedRegexp, query)
+					}
 					if len(args) != 3 {
 						t.Fatalf("expected 3 query args (min, max, expectedLen), got %d", len(args))
+					}
+					if gotLen, ok := args[2].Value.(int64); !ok || int(gotLen) != len(tc.wantFirst) {
+						t.Fatalf("expected CHAR_LENGTH arg %d, got %v", len(tc.wantFirst), args[2].Value)
 					}
 					return []string{tc.spec.Column}, simulatedRows, nil
 				},
@@ -242,14 +249,14 @@ func TestRunOrderTxWithRetry(t *testing.T) {
 				err := &mysqlDriver.MySQLError{Number: 1062, Message: "Duplicate entry"}
 				return "", IsRetryableOrderError(err), err
 			default:
-				return "RAD202611120003", false, nil
+				return "PR202611120003", false, nil
 			}
 		})
 		if err != nil {
 			t.Fatalf("expected retry recovery, got err=%v", err)
 		}
-		if calls != 3 || got != "RAD202611120003" {
-			t.Fatalf("expected 3 calls and RAD202611120003, got calls=%d order=%q", calls, got)
+		if calls != 3 || got != "PR202611120003" {
+			t.Fatalf("expected 3 calls and PR202611120003, got calls=%d order=%q", calls, got)
 		}
 	})
 

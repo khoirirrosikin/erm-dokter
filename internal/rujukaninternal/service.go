@@ -32,7 +32,7 @@ type service struct {
 
 func NewService(repo Repository, rawatJalanService rawatjalan.Service, maxEditJam int, log *logger.Logger, kodePenjaminKunciBayar ...string) Service {
 	if maxEditJam <= 0 {
-		maxEditJam = 48
+		maxEditJam = 24
 	}
 	return &service{
 		repo:                   repo,
@@ -70,7 +70,7 @@ func (s *service) SimpanRujukanInternal(ctx context.Context, kodeDokterLogin, no
 
 	if targetKodeDokter == kodeDokterLogin {
 		s.log.Warn("Dokter %s mencoba membuat rujukan internal ke dokter pemeriksa pada no_rawat %s", kodeDokterLogin, noRawat)
-		return nil, apperror.ValidationError{"id_tujuan": "Tujuan rujukan tidak dapat dipilih"}
+		return nil, apperror.NewValidationError(map[string]string{"id_tujuan": "Tujuan rujukan tidak dapat dipilih"})
 	}
 
 	infoRegistrasi, err := s.validasiRegistrasiDanStatus(ctx, noRawat, "disimpan")
@@ -84,7 +84,7 @@ func (s *service) SimpanRujukanInternal(ctx context.Context, kodeDokterLogin, no
 
 	if infoRegistrasi.KodeDokter != "" && targetKodeDokter == infoRegistrasi.KodeDokter {
 		s.log.Warn("Dokter konsulen %s mencoba merujuk balik ke DPJP utama %s pada no_rawat %s", kodeDokterLogin, infoRegistrasi.KodeDokter, noRawat)
-		return nil, apperror.ValidationError{"id_tujuan": "Tidak dapat merujuk kembali ke dokter utama kunjungan"}
+		return nil, apperror.NewValidationError(map[string]string{"id_tujuan": "Tidak dapat merujuk kembali ke dokter utama kunjungan"})
 	}
 
 	opsiAktif, err := s.repo.CekOpsiPoliDokterAktif(ctx, targetKodePoli, targetKodeDokter)
@@ -93,7 +93,7 @@ func (s *service) SimpanRujukanInternal(ctx context.Context, kodeDokterLogin, no
 		return nil, err
 	}
 	if !opsiAktif {
-		return nil, apperror.ValidationError{"id_tujuan": "Tujuan poliklinik atau dokter rujukan tidak ditemukan atau tidak aktif"}
+		return nil, apperror.NewValidationError(map[string]string{"id_tujuan": "Tujuan poliklinik atau dokter rujukan tidak ditemukan atau tidak aktif"})
 	}
 
 	ada, err := s.repo.CekRujukanInternalAda(ctx, noRawat, targetKodeDokter)
@@ -103,12 +103,12 @@ func (s *service) SimpanRujukanInternal(ctx context.Context, kodeDokterLogin, no
 	}
 	if ada {
 		s.log.Warn("Percobaan duplikasi rujukan internal no_rawat %s ke dokter %s", noRawat, targetKodeDokter)
-		return nil, apperror.ValidationError{"id_tujuan": "Tujuan rujukan sudah dipilih"}
+		return nil, apperror.NewValidationError(map[string]string{"id_tujuan": "Tujuan rujukan sudah dipilih"})
 	}
 
 	if err := s.repo.SimpanRujukanInternal(ctx, noRawat, targetKodePoli, targetKodeDokter); err != nil {
 		if database.IsDuplicateEntry(err) {
-			return nil, apperror.ValidationError{"id_tujuan": "Tujuan rujukan sudah dipilih"}
+			return nil, apperror.NewValidationError(map[string]string{"id_tujuan": "Tujuan rujukan sudah dipilih"})
 		}
 		s.log.Error("Gagal menyimpan data rujukan internal no_rawat '%s' poli '%s' dokter '%s': %v", noRawat, targetKodePoli, targetKodeDokter, err)
 		return nil, err
@@ -118,7 +118,8 @@ func (s *service) SimpanRujukanInternal(ctx context.Context, kodeDokterLogin, no
 
 	list, err := s.repo.DaftarRujukanInternalByNoRawat(ctx, noRawat)
 	if err != nil {
-		return nil, nil
+		s.log.Error("Gagal mengambil ulang data rujukan internal setelah simpan no_rawat '%s': %v", noRawat, err)
+		return nil, err
 	}
 
 	for i := range list {
@@ -127,7 +128,13 @@ func (s *service) SimpanRujukanInternal(ctx context.Context, kodeDokterLogin, no
 		}
 	}
 
-	return nil, nil
+	return &RujukanInternal{
+		NoRawat: noRawat,
+		InfoPoliDokter: InfoPoliDokter{
+			KodePoli:   targetKodePoli,
+			KodeDokter: targetKodeDokter,
+		},
+	}, nil
 }
 
 func (s *service) HapusRujukanInternal(ctx context.Context, kodeDokterLogin, noRawat, targetKodePoli, targetKodeDokter string) error {
@@ -171,8 +178,8 @@ func (s *service) HapusRujukanInternal(ctx context.Context, kodeDokterLogin, noR
 	}
 	if sudahMengisi {
 		return apperror.NewForbiddenError(
-			"Rujukan internal tidak dapat dihapus karena dokter tujuan sudah mengisi pemeriksaan, penilaian medis, atau resep",
-			fmt.Sprintf("Penghapusan rujukan internal no_rawat '%s' dokter '%s' ditolak karena dokter konsulen sudah memiliki rekam medis/resep", noRawat, targetKodeDokter),
+			"Rujukan internal tidak dapat dihapus karena dokter tujuan sudah mengisi pemeriksaan, penilaian medis, resume pasien, resep, laboratorium, atau radiologi",
+			fmt.Sprintf("Penghapusan rujukan internal no_rawat '%s' dokter '%s' ditolak karena dokter konsulen sudah memiliki aktivitas klinis (pemeriksaan, penilaian medis, resume pasien, resep, laboratorium, atau radiologi)", noRawat, targetKodeDokter),
 		)
 	}
 

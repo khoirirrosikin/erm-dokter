@@ -482,3 +482,133 @@ func TestRepository_UpdateAndHapusResep_AtomicUnlockedGuard(t *testing.T) {
 	}
 }
 
+func TestRepository_DaftarResep_OutOfRangePageReturnsNonNilSlice(t *testing.T) {
+	db := newStubResepDB(t, func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		if strings.Contains(query, "SELECT COUNT(*)") {
+			return []string{"total"}, [][]driver.Value{{int64(2)}}, nil
+		}
+		return []string{
+			"no_resep", "no_rawat", "tanggal_peresepan", "jam_peresepan",
+			"tanggal_perawatan", "jam_perawatan", "tanggal_penyerahan", "jam_penyerahan",
+			"status", "kd_dokter", "nama_dokter",
+		}, nil, nil
+	})
+
+	repo := NewRepository(db)
+	list, total, err := repo.DaftarResep(context.Background(), "2026/09/04/000001", shared.StatusLanjutRawatJalan, FilterDaftarResep{Page: 5, Limit: 10})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if total != 2 || list == nil || len(list) != 0 {
+		t.Fatalf("expected non-nil empty slice with total=2, got nil=%v len=%d total=%d", list == nil, len(list), total)
+	}
+}
+
+func TestRepository_Resep_Batch4Queries(t *testing.T) {
+	t.Run("DaftarResep dan DetailResep menggunakan LEFT JOIN dokter dan filter tgl_peresepan IS NOT NULL", func(t *testing.T) {
+		var countSQL, selectSQL, detailSQL string
+		db := newStubResepDB(t, func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			switch {
+			case strings.Contains(query, "SELECT COUNT(*)"):
+				countSQL = query
+				return []string{"total"}, [][]driver.Value{{int64(1)}}, nil
+			case strings.Contains(query, "WHERE ro.no_resep = ?"):
+				detailSQL = query
+				return []string{
+					"no_resep", "no_rawat", "tanggal_peresepan", "jam_peresepan",
+					"tanggal_perawatan", "jam_perawatan", "tanggal_penyerahan", "jam_penyerahan",
+					"status", "kd_dokter", "nama_dokter",
+				}, nil, nil
+			case strings.Contains(query, "FROM resep_obat ro"):
+				selectSQL = query
+				return []string{
+					"no_resep", "no_rawat", "tanggal_peresepan", "jam_peresepan",
+					"tanggal_perawatan", "jam_perawatan", "tanggal_penyerahan", "jam_penyerahan",
+					"status", "kd_dokter", "nama_dokter",
+				}, nil, nil
+			default:
+				return nil, nil, nil
+			}
+		})
+
+		repo := NewRepository(db)
+		if _, _, err := repo.DaftarResep(context.Background(), "2026/09/04/000001", shared.StatusLanjutRawatJalan, FilterDaftarResep{Page: 1, Limit: 10}); err != nil {
+			t.Fatalf("DaftarResep error: %v", err)
+		}
+		if _, err := repo.DetailResep(context.Background(), "202609040001"); err != nil {
+			t.Fatalf("DetailResep error: %v", err)
+		}
+
+		for name, q := range map[string]string{"count": countSQL, "select": selectSQL} {
+			if !strings.Contains(q, "ro.tgl_peresepan IS NOT NULL AND ro.tgl_peresepan != '0000-00-00'") {
+				t.Errorf("%s query missing explicit IS NOT NULL filter: %s", name, q)
+			}
+		}
+		for name, q := range map[string]string{"select": selectSQL, "detail": detailSQL} {
+			if !strings.Contains(q, "LEFT JOIN dokter d ON d.kd_dokter = ro.kd_dokter") {
+				t.Errorf("%s query expected LEFT JOIN dokter, got: %s", name, q)
+			}
+			if strings.Contains(q, "INNER JOIN dokter") {
+				t.Errorf("%s query must not use INNER JOIN dokter: %s", name, q)
+			}
+		}
+	})
+
+	t.Run("CekBridgingApotekBPJS query EXISTS pada bridging_resep_apotek_bpjs", func(t *testing.T) {
+		var capturedSQL string
+		db := newStubResepDB(t, func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			capturedSQL = query
+			return []string{"exists"}, [][]driver.Value{{true}}, nil
+		})
+		repo := NewRepository(db)
+		exists, err := repo.CekBridgingApotekBPJS(context.Background(), "202611160001")
+		if err != nil || !exists {
+			t.Fatalf("expected exists=true, err=nil; got exists=%v err=%v", exists, err)
+		}
+		if !strings.Contains(capturedSQL, "bridging_resep_apotek_bpjs") {
+			t.Fatalf("expected query to check bridging_resep_apotek_bpjs, got: %s", capturedSQL)
+		}
+	})
+
+	t.Run("UpdateResep menyertakan NOT EXISTS bridging_resep_apotek_bpjs pada conditional UPDATE", func(t *testing.T) {
+		drv := &zeroAffectedDriver{}
+		db := sql.OpenDB(drv)
+		defer db.Close()
+
+		repo := NewRepository(db)
+		_, err := repo.UpdateResep(context.Background(), "202611160001", SimpanResepRequest{
+			NoRawat: "2026/11/16/000001",
+			ResepDokter: []ResepDokterInput{
+				{ItemObatInput: ItemObatInput{KodeObat: "OB01", Jumlah: 5}, AturanPakai: "3x1"},
+			},
+		})
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("expected sql.ErrNoRows, got %v", err)
+		}
+		if len(drv.queries) != 1 || !strings.Contains(drv.queries[0], "NOT EXISTS (SELECT 1 FROM bridging_resep_apotek_bpjs b WHERE b.no_resep = resep_obat.no_resep)") {
+			t.Fatalf("expected NOT EXISTS bridging guard in UPDATE resep_obat, got: %v", drv.queries)
+		}
+	})
+
+	t.Run("HapusResep menyertakan NOT EXISTS bridging_resep_apotek_bpjs pada conditional DELETE tanpa FOR UPDATE", func(t *testing.T) {
+		drv := &zeroAffectedDriver{}
+		db := sql.OpenDB(drv)
+		defer db.Close()
+
+		repo := NewRepository(db)
+		err := repo.HapusResep(context.Background(), "202611160001")
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("expected sql.ErrNoRows, got %v", err)
+		}
+		if len(drv.queries) != 1 {
+			t.Fatalf("expected 1 DELETE query, got %d", len(drv.queries))
+		}
+		if !strings.Contains(drv.queries[0], "NOT EXISTS (SELECT 1 FROM bridging_resep_apotek_bpjs b WHERE b.no_resep = resep_obat.no_resep)") {
+			t.Fatalf("expected NOT EXISTS bridging guard in DELETE resep_obat, got: %s", drv.queries[0])
+		}
+		if strings.Contains(strings.ToUpper(drv.queries[0]), "FOR UPDATE") {
+			t.Fatalf("DELETE resep_obat must not use FOR UPDATE, got: %s", drv.queries[0])
+		}
+	})
+}
+

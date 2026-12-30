@@ -1,6 +1,9 @@
 package pasien_test
 
 import (
+	"encoding/json"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,4 +116,29 @@ func TestFilterRiwayatKunjungan_SanitizeAndValidate(t *testing.T) {
 			t.Fatalf("unexpected validation error: %v", errs)
 		}
 	})
+
+	t.Run("Offset prevents int64 overflow", func(t *testing.T) {
+		f := pasien.FilterRiwayatKunjungan{Page: math.MaxInt, Limit: 50}
+		if got := f.Offset(); got != math.MaxInt {
+			t.Errorf("expected math.MaxInt on overflow, got %d", got)
+		}
+		fZero := pasien.FilterRiwayatKunjungan{Page: 0, Limit: 10}
+		if got := fZero.Offset(); got != 0 {
+			t.Errorf("expected 0 for Page<=0, got %d", got)
+		}
+	})
+}
+
+func TestRiwayatKunjungan_JSONIncludesEmptyRujukanInternal(t *testing.T) {
+	item := pasien.RiwayatKunjungan{
+		NoRawat:         "2026/09/01/000001",
+		RujukanInternal: make([]pasien.RiwayatRujukanInternal, 0),
+	}
+	b, err := json.Marshal(item)
+	if err != nil {
+		t.Fatalf("failed to marshal: %v", err)
+	}
+	if !strings.Contains(string(b), `"rujukan_internal":[]`) {
+		t.Errorf("expected rujukan_internal:[] without omitempty, got %s", string(b))
+	}
 }

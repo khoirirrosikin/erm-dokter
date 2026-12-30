@@ -1,7 +1,9 @@
 package tindakan
 
 import (
+	"math"
 	"strings"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared/apperror"
 )
@@ -47,18 +49,26 @@ func (f *FilterDaftarTindakanLab) Sanitize() {
 }
 
 func (f FilterDaftarTindakanLab) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := f.Page - 1
+	if p > math.MaxInt/f.Limit {
+		return math.MaxInt
+	}
+	return p * f.Limit
 }
 
-func (f FilterDaftarTindakanLab) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterDaftarTindakanLab) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
-	if f.Keyword != "" && len(f.Keyword) < 3 {
+	keyword := strings.TrimSpace(f.Keyword)
+	if keywordLen := utf8.RuneCountInString(keyword); keywordLen > 0 && keywordLen < 3 {
 		errs["keyword"] = "Pencarian tindakan laboratorium minimal 3 karakter"
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

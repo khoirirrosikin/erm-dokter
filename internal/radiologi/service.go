@@ -28,6 +28,7 @@ type Service interface {
 	DetailPermintaanRadiologi(ctx context.Context, noPermintaan string) (*DetailPermintaanRadiologi, error)
 	UpdatePermintaanRadiologi(ctx context.Context, kodeDokter, noRawat, noPermintaan string, statusLanjut shared.StatusLanjut, req SimpanPermintaanRadiologiRequest) (*DetailPermintaanRadiologi, error)
 	HapusPermintaanRadiologi(ctx context.Context, kodeDokter, noRawat, noPermintaan string, statusLanjut shared.StatusLanjut) error
+	SetMaxEditRalanJam(jam int)
 }
 
 type service struct {
@@ -36,6 +37,7 @@ type service struct {
 	rawatInapService       rawatinap.Service
 	tindakanService        tindakan.Service
 	maxEditJam             int
+	maxEditRalanJam        int
 	kodePenjaminKunciBayar []string
 	log                    *logger.Logger
 }
@@ -58,9 +60,17 @@ func NewService(
 		rawatInapService:       rawatInapService,
 		tindakanService:        tindakanService,
 		maxEditJam:             maxEditJam,
+		maxEditRalanJam:        24,
 		kodePenjaminKunciBayar: shared.NormalizeKodePenjaminKunciBayar(kodePenjaminKunciBayar),
 		log:                    log,
 	}
+}
+
+func (s *service) SetMaxEditRalanJam(jam int) {
+	if jam <= 0 {
+		jam = 24
+	}
+	s.maxEditRalanJam = jam
 }
 
 func (s *service) DaftarHasilRadiologi(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter FilterRiwayatRadiologi) ([]HasilRadiologi, shared.PaginationMeta, error) {
@@ -99,7 +109,7 @@ func (s *service) DetailHasilRadiologi(ctx context.Context, idHasil IdHasilRadio
 }
 
 func (s *service) SimpanPermintaanRadiologi(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req SimpanPermintaanRadiologiRequest) (*DetailPermintaanRadiologi, error) {
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "disimpan"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, req.NoRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "disimpan"); err != nil {
 		return nil, err
 	}
 
@@ -179,7 +189,7 @@ func (s *service) UpdatePermintaanRadiologi(ctx context.Context, kodeDokter, noR
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, req.TanggalPermintaan, req.JamPermintaan, orderStatus, "diubah"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, noRawat, req.TanggalPermintaan, req.JamPermintaan, orderStatus, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -224,7 +234,7 @@ func (s *service) HapusPermintaanRadiologi(ctx context.Context, kodeDokter, noRa
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, "", "", orderStatus, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, noRawat, "", "", orderStatus, "dihapus"); err != nil {
 		return err
 	}
 
@@ -306,7 +316,7 @@ func (s *service) validasiAksesDanStatusPermintaan(detail *DetailPermintaanRadio
 }
 
 func (s *service) validasiTindakanRadiologi(ctx context.Context, req SimpanPermintaanRadiologiRequest) ([]string, error) {
-	dupErrs := make(apperror.ValidationError)
+	dupErrs := make(map[string]string)
 	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
 	var kodeTindakanList []string
 	for i, item := range req.Pemeriksaan {
@@ -320,7 +330,7 @@ func (s *service) validasiTindakanRadiologi(ctx context.Context, req SimpanPermi
 		kodeTindakanList = append(kodeTindakanList, item.KodeTindakan)
 	}
 	if len(dupErrs) > 0 {
-		return nil, dupErrs
+		return nil, apperror.NewValidationError(dupErrs)
 	}
 
 	if len(kodeTindakanList) == 0 {
@@ -333,7 +343,7 @@ func (s *service) validasiTindakanRadiologi(ctx context.Context, req SimpanPermi
 		return nil, err
 	}
 
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	for i, item := range req.Pemeriksaan {
 		if !adaMap[item.KodeTindakan] {
 			valErrs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = "Tindakan radiologi tidak ditemukan"
@@ -342,15 +352,43 @@ func (s *service) validasiTindakanRadiologi(ctx context.Context, req SimpanPermi
 
 	if len(valErrs) > 0 {
 		s.log.Warn("Validasi keberadaan tindakan radiologi gagal untuk no_rawat %s: %+v", req.NoRawat, valErrs)
-		return nil, valErrs
+		return nil, apperror.NewValidationError(valErrs)
 	}
 
 	return kodeTindakanList, nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tanggalPermintaan, jamPermintaan string, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	exists, authorized, err := s.rawatJalanService.CekAksesKunjungan(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !exists {
+		return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+	}
+	if !authorized {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter string, cekAksesRalan bool, noRawat, tanggalPermintaan, jamPermintaan string, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return err
+		}
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
 	}
@@ -360,6 +398,21 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 
 	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
 		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, permintaan radiologi tidak dapat %s", aksi))
+	}
+
+	if cekAksesRalan && strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatJalan)) {
+		deskripsiAksi := "mengakses permintaan radiologi"
+		switch aksi {
+		case "disimpan":
+			deskripsiAksi = "menyimpan permintaan radiologi"
+		case "diubah":
+			deskripsiAksi = "mengubah permintaan radiologi"
+		case "dihapus":
+			deskripsiAksi = "menghapus permintaan radiologi"
+		}
+		if err := s.validasiAksesDokterRalan(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, deskripsiAksi); err != nil {
+			return err
+		}
 	}
 
 	if shared.IsPenjaminTerkunciSudahBayar(infoRegistrasi.StatusBayar, infoRegistrasi.KodePenjamin, s.kodePenjaminKunciBayar) {
@@ -384,9 +437,9 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		}
 
 		if waktuPermintaan.Before(waktuRegistrasi) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_permintaan": fmt.Sprintf("Waktu permintaan radiologi (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPermintaan, jamPermintaan, tanggalRegistrasi, jamRegistrasi),
-			}
+			})
 		}
 	}
 
@@ -431,19 +484,19 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		}
 
 		if hasWaktuInput && waktuPermintaan.After(waktuKeluar) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_permintaan": fmt.Sprintf("Waktu permintaan radiologi (%s %s) tidak boleh melebihi waktu pulang kamar inap (%s %s)", tanggalPermintaan, jamPermintaan, tglKeluar, jamKeluarNorm),
-			}
+			})
 		}
 
 		return nil
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
 	if time.Now().After(batasWaktu) {
 		return apperror.NewForbiddenError(
-			fmt.Sprintf("Permintaan radiologi tidak dapat %s, melewati batas %d jam", aksi, s.maxEditJam),
-			fmt.Sprintf("Permintaan radiologi no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
+			fmt.Sprintf("Permintaan radiologi tidak dapat %s, melewati batas %d jam", aksi, s.maxEditRalanJam),
+			fmt.Sprintf("Permintaan radiologi no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
 		)
 	}
 

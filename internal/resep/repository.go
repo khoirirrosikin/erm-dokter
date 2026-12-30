@@ -21,6 +21,7 @@ type Repository interface {
 	DaftarAturanPakai(ctx context.Context, keyword string) ([]AturanPakai, error)
 	DaftarMetodeRacik(ctx context.Context) ([]MetodeRacik, error)
 	CekKeberadaanMetodeRacik(ctx context.Context, listKodeRacik []string) (map[string]bool, error)
+	CekBridgingApotekBPJS(ctx context.Context, noResep string) (bool, error)
 	HapusResep(ctx context.Context, noResep string) error
 	UpdateResep(ctx context.Context, noResep string, req SimpanResepRequest) (*Resep, error)
 }
@@ -68,7 +69,7 @@ func (r *repository) queryResep(ctx context.Context, whereClause string, paramVa
 		SELECT COUNT(*)
 		FROM resep_obat ro
 		INNER JOIN reg_periksa rp ON rp.no_rawat = ro.no_rawat
-		WHERE %s AND ro.tgl_peresepan != '0000-00-00'%s%s`, whereClause, statusCondition, tanggalCondition)
+		WHERE %s AND ro.tgl_peresepan IS NOT NULL AND ro.tgl_peresepan != '0000-00-00'%s%s`, whereClause, statusCondition, tanggalCondition)
 
 	countArgs := []any{paramValue}
 	if useTglFilter {
@@ -99,8 +100,8 @@ func (r *repository) queryResep(ctx context.Context, whereClause string, paramVa
 			COALESCE(d.nm_dokter, '') AS nama_dokter
 		FROM resep_obat ro
 		INNER JOIN reg_periksa rp ON rp.no_rawat = ro.no_rawat
-		INNER JOIN dokter d ON d.kd_dokter = ro.kd_dokter
-		WHERE %s AND ro.tgl_peresepan != '0000-00-00'%s%s
+		LEFT JOIN dokter d ON d.kd_dokter = ro.kd_dokter
+		WHERE %s AND ro.tgl_peresepan IS NOT NULL AND ro.tgl_peresepan != '0000-00-00'%s%s
 		ORDER BY ro.tgl_peresepan DESC, ro.jam_peresepan DESC
 		LIMIT ? OFFSET ?`, whereClause, statusCondition, tanggalCondition)
 
@@ -116,7 +117,7 @@ func (r *repository) queryResep(ctx context.Context, whereClause string, paramVa
 	}
 	defer rows.Close()
 
-	var listResep []Resep
+	listResep := make([]Resep, 0)
 	var listNoResep []string
 	resepIndexMap := make(map[string]int)
 
@@ -448,7 +449,7 @@ func (r *repository) DetailResep(ctx context.Context, noResep string) (*Resep, e
 			ro.kd_dokter,
 			COALESCE(d.nm_dokter, '') AS nama_dokter
 		FROM resep_obat ro
-		INNER JOIN dokter d ON d.kd_dokter = ro.kd_dokter
+		LEFT JOIN dokter d ON d.kd_dokter = ro.kd_dokter
 		WHERE ro.no_resep = ?`
 
 	var res Resep
@@ -488,13 +489,23 @@ func (r *repository) DetailResep(ctx context.Context, noResep string) (*Resep, e
 	return &listResep[0], nil
 }
 
+func (r *repository) CekBridgingApotekBPJS(ctx context.Context, noResep string) (bool, error) {
+	var exists bool
+	query := `SELECT EXISTS(SELECT 1 FROM bridging_resep_apotek_bpjs WHERE no_resep = ?)`
+	if err := r.db.QueryRowContext(ctx, query, noResep).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 const resepUnlockedGuard = `COALESCE(DATE_FORMAT(tgl_perawatan, '%Y-%m-%d'), '') IN ('', '0000-00-00')
 	AND jam = '00:00:00'
 	AND COALESCE(DATE_FORMAT(tgl_penyerahan, '%Y-%m-%d'), '') IN ('', '0000-00-00')
 	AND jam_penyerahan = '00:00:00'`
 
 func (r *repository) HapusResep(ctx context.Context, noResep string) error {
-	deleteQuery := "DELETE FROM resep_obat WHERE no_resep = ? AND " + resepUnlockedGuard
+	deleteQuery := "DELETE FROM resep_obat WHERE no_resep = ? AND " + resepUnlockedGuard + `
+		AND NOT EXISTS (SELECT 1 FROM bridging_resep_apotek_bpjs b WHERE b.no_resep = resep_obat.no_resep)`
 	res, err := r.db.ExecContext(ctx, deleteQuery, noResep)
 	if err != nil {
 		return err
@@ -512,7 +523,8 @@ func (r *repository) UpdateResep(ctx context.Context, noResep string, req Simpan
 	updateQuery := `UPDATE resep_obat
 		SET tgl_peresepan = COALESCE(NULLIF(?, ''), tgl_peresepan),
 		    jam_peresepan = COALESCE(NULLIF(?, ''), jam_peresepan)
-		WHERE no_resep = ? AND ` + resepUnlockedGuard
+		WHERE no_resep = ? AND ` + resepUnlockedGuard + `
+		AND NOT EXISTS (SELECT 1 FROM bridging_resep_apotek_bpjs b WHERE b.no_resep = resep_obat.no_resep)`
 	res, err := tx.ExecContext(ctx, updateQuery, req.TanggalPeresepan, req.JamPeresepan, noResep)
 	if err != nil {
 		return nil, err

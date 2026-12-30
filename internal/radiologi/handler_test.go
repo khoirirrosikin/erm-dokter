@@ -95,6 +95,8 @@ func (m *mockRadiologiService) HapusPermintaanRadiologi(ctx context.Context, kod
 	return nil
 }
 
+func (m *mockRadiologiService) SetMaxEditRalanJam(jam int) {}
+
 func setupRadiologiRouter(svc radiologi.Service) *http.ServeMux {
 	mux := http.NewServeMux()
 	handler := radiologi.NewHandler(svc, testEncryptionKey)
@@ -719,4 +721,79 @@ func TestHandler_SimpanPermintaanRadiologi_DuplicateDecryptedTindakan(t *testing
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request for duplicate decrypted tindakan, got %d: %s", rr.Code, rr.Body.String())
 	}
+}
+
+func TestHandler_Radiologi_Batch4Hardening(t *testing.T) {
+	noRawat := "2026/09/05/000001"
+	encKunjungan, _ := crypto.Encrypt(noRawat, testEncryptionKey)
+	encOrder, _ := crypto.Encrypt("RAD202609050001", testEncryptionKey)
+	encTindakan, _ := crypto.Encrypt("RAD001", testEncryptionKey)
+
+	svc := &mockRadiologiService{
+		detailPermintaanRadiologiFn: func(ctx context.Context, noPerm string) (*radiologi.DetailPermintaanRadiologi, error) {
+			return &radiologi.DetailPermintaanRadiologi{
+				PermintaanRadiologiHeader: radiologi.PermintaanRadiologiHeader{
+					NoPermintaan: noPerm,
+					NoRawat:      noRawat,
+					Status:       "Ralan",
+				},
+			}, nil
+		},
+		updatePermintaanRadiologiFn: func(ctx context.Context, kd, nr, noPerm string, st shared.StatusLanjut, req radiologi.SimpanPermintaanRadiologiRequest) (*radiologi.DetailPermintaanRadiologi, error) {
+			return &radiologi.DetailPermintaanRadiologi{
+				PermintaanRadiologiHeader: radiologi.PermintaanRadiologiHeader{
+					NoPermintaan: noPerm,
+					NoRawat:      nr,
+					Status:       "Ralan",
+				},
+			}, nil
+		},
+	}
+	router := setupRadiologiRouterWithAuth(svc)
+
+	t.Run("Detail dan Update PermintaanRadiologi mempertahankan token path id_permintaan", func(t *testing.T) {
+		reqDet := httptest.NewRequest(http.MethodGet, "/api/v1/radiologi/permintaan/"+encOrder, nil)
+		rrDet := httptest.NewRecorder()
+		router.ServeHTTP(rrDet, reqDet)
+		if rrDet.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rrDet.Code, rrDet.Body.String())
+		}
+		var respDet struct {
+			Data struct {
+				IdPermintaan string `json:"id_permintaan"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(rrDet.Body.Bytes(), &respDet)
+		if respDet.Data.IdPermintaan != encOrder {
+			t.Fatalf("Detail expected exact path token %q, got %q", encOrder, respDet.Data.IdPermintaan)
+		}
+
+		// Padded no_rawat on PUT passes after Sanitize and preserves id_permintaan
+		body := `{"no_rawat":"  ` + noRawat + `  ","tanggal_permintaan":"2026-09-05","jam_permintaan":"10:00:00","diagnosa_klinis":"Batuk","pemeriksaan":[{"id_tindakan":"` + encTindakan + `"}]}`
+		reqUpd := httptest.NewRequest(http.MethodPut, "/api/v1/radiologi/permintaan/ralan/"+encKunjungan+"/"+encOrder, strings.NewReader(body))
+		rrUpd := httptest.NewRecorder()
+		router.ServeHTTP(rrUpd, reqUpd)
+		if rrUpd.Code != http.StatusOK {
+			t.Fatalf("Update with padded no_rawat expected 200, got %d: %s", rrUpd.Code, rrUpd.Body.String())
+		}
+		var respUpd struct {
+			Data struct {
+				IdPermintaan string `json:"id_permintaan"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(rrUpd.Body.Bytes(), &respUpd)
+		if respUpd.Data.IdPermintaan != encOrder {
+			t.Fatalf("Update expected exact path token %q, got %q", encOrder, respUpd.Data.IdPermintaan)
+		}
+	})
+
+	t.Run("SimpanPermintaanRadiologi urutan DecodeJSON -> Sanitize -> Validate -> cek NoRawat", func(t *testing.T) {
+		bodyEmpty := `{"no_rawat":"   ","tanggal_permintaan":"2026-09-05","jam_permintaan":"10:00:00","diagnosa_klinis":"Batuk","pemeriksaan":[{"id_tindakan":"` + encTindakan + `"}]}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/radiologi/permintaan/ralan/"+encKunjungan, strings.NewReader(bodyEmpty))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "Validasi gagal") || !strings.Contains(rr.Body.String(), "no_rawat") {
+			t.Fatalf("expected 400 ValidationError for empty no_rawat, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
 }

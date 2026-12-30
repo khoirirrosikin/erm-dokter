@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,11 +122,11 @@ func TestBuildOrderClause(t *testing.T) {
 			want:      "dtb.nama_brng DESC, dtb.kode_brng ASC",
 		},
 		{
-			name:      "nama_depo with depo uses deterministic nama_brng tie-breaker",
+			name:      "nama_depo with depo uses bg.nm_bangsal with deterministic tie-breaker",
 			orderBy:   "nama_depo",
 			sortOrder: "ASC",
 			hasDepo:   true,
-			want:      "dtb.nama_brng ASC, dtb.kode_brng ASC",
+			want:      "bg.nm_bangsal ASC, dtb.nama_brng ASC, dtb.kode_brng ASC",
 		},
 		{
 			name:      "stok without depo uses alias stok",
@@ -173,7 +174,7 @@ func TestDaftarObat_EmptyDepo_OrderByNamaDepo_NoUnknownColumn(t *testing.T) {
 		default:
 			return &stubRows{
 				cols: obatSelectColumns,
-				data: [][]driver.Value{sampleObatRow("OBT001", "Paracetamol", 0, "", "Semua Depo")},
+				data: [][]driver.Value{sampleObatRow("OBT001", "Paracetamol", 0, "", "")},
 			}, nil
 		}
 	})
@@ -197,12 +198,21 @@ func TestDaftarObat_EmptyDepo_OrderByNamaDepo_NoUnknownColumn(t *testing.T) {
 	if items[0].Stok != 42 {
 		t.Errorf("expected hydrated stok 42, got %v", items[0].Stok)
 	}
+	if items[0].NamaDepo != "" {
+		t.Errorf("expected empty nama_depo when depo is not specified, got %q", items[0].NamaDepo)
+	}
 
 	calls := drv.getCalls()
 	var foundSelect, foundHydrate bool
 	for _, c := range calls {
 		if strings.Contains(c.query, "AS kode_obat") {
 			foundSelect = true
+			if strings.Contains(c.query, "'Semua Depo'") {
+				t.Errorf("select query must use '' AS nama_depo when depo is empty: %s", c.query)
+			}
+			if !strings.Contains(c.query, "'' AS nama_depo") {
+				t.Errorf("expected '' AS nama_depo when depo is empty: %s", c.query)
+			}
 			if strings.Contains(c.query, "bg.nm_bangsal") {
 				t.Errorf("select query must not reference bg.nm_bangsal when depo is empty: %s", c.query)
 			}
@@ -227,15 +237,15 @@ func TestDaftarObat_EmptyDepo_OrderByStok_SortsGloballyAndSkipsHydrate(t *testin
 		switch {
 		case strings.HasPrefix(query, "SELECT COUNT(*)"):
 			return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(2)}}}, nil
-		case strings.Contains(query, "GROUP BY gdb.kode_brng"):
+		case strings.HasPrefix(query, "SELECT gdb.kode_brng, COALESCE(SUM(gdb.stok), 0)"):
 			t.Errorf("hydrateStok should not be called when order_by=stok: %s", query)
 			return &stubRows{cols: []string{"kode_brng", "total_stok"}}, nil
 		default:
 			return &stubRows{
 				cols: obatSelectColumns,
 				data: [][]driver.Value{
-					sampleObatRow("OBT002", "Cetirizine", 150.5, "", "Semua Depo"),
-					sampleObatRow("OBT001", "Amoxicillin", 80, "", "Semua Depo"),
+					sampleObatRow("OBT002", "Cetirizine", 150.5, "", ""),
+					sampleObatRow("OBT001", "Amoxicillin", 80, "", ""),
 				},
 			}, nil
 		}
@@ -269,8 +279,11 @@ func TestDaftarObat_EmptyDepo_OrderByStok_SortsGloballyAndSkipsHydrate(t *testin
 	for _, c := range calls {
 		if strings.Contains(c.query, "AS kode_obat") {
 			foundSelect = true
-			if !strings.Contains(c.query, "COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb INNER JOIN bangsal bg ON gdb.kd_bangsal = bg.kd_bangsal WHERE gdb.kode_brng = dtb.kode_brng AND bg.status = '1' AND gdb.kd_bangsal IN (?,?)), 0) AS stok") {
-				t.Errorf("expected parameterized active-depo stok subquery in SELECT, got: %s", c.query)
+			if strings.Contains(c.query, "WHERE gdb.kode_brng = dtb.kode_brng") {
+				t.Errorf("expected derived table instead of correlated subquery in SELECT, got: %s", c.query)
+			}
+			if !strings.Contains(c.query, "COALESCE(gs.total_stok, 0) AS stok") || !strings.Contains(c.query, ") gs ON gs.kode_brng = dtb.kode_brng") {
+				t.Errorf("expected derived table gs ON gs.kode_brng = dtb.kode_brng in SELECT, got: %s", c.query)
 			}
 			if !strings.Contains(c.query, "ORDER BY stok DESC, dtb.nama_brng ASC, dtb.kode_brng ASC") {
 				t.Errorf("expected ORDER BY stok DESC with tie-breakers, got: %s", c.query)
@@ -340,12 +353,15 @@ func TestDaftarObat_WithDepo_AggregatesBatchesAndRestrictsToFarmasiDepo(t *testi
 		if strings.Contains(calls[2].query, "INNER JOIN gudangbarang") {
 			t.Errorf("SELECT query must not INNER JOIN gudangbarang directly (causes batch duplicates): %s", calls[2].query)
 		}
+		if !strings.Contains(calls[2].query, "INNER JOIN bangsal bg ON bg.kd_bangsal = ?") || !strings.Contains(calls[2].query, "ORDER BY bg.nm_bangsal ASC") {
+			t.Errorf("expected bangsal join and ORDER BY bg.nm_bangsal when hasDepo && order_by=nama_depo: %s", calls[2].query)
+		}
 		if !strings.Contains(calls[3].query, "WHERE gdb.kode_brng IN (?) AND gdb.kd_bangsal = ?") {
 			t.Errorf("expected single-depo hydrateStok PK query, got: %s", calls[3].query)
 		}
 	})
 
-	t.Run("depo with order_by=stok sorts by summed stock and skips hydrateStok", func(t *testing.T) {
+	t.Run("depo with order_by=stok sorts by summed stock via derived table and skips hydrateStok", func(t *testing.T) {
 		db, drv := openStubObatDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
 			switch {
 			case strings.HasPrefix(query, "SELECT kd_bangsal"):
@@ -355,7 +371,7 @@ func TestDaftarObat_WithDepo_AggregatesBatchesAndRestrictsToFarmasiDepo(t *testi
 				}, nil
 			case strings.HasPrefix(query, "SELECT COUNT(*)"):
 				return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(1)}}}, nil
-			case strings.Contains(query, "GROUP BY gdb.kode_brng"):
+			case strings.HasPrefix(query, "SELECT gdb.kode_brng, COALESCE(SUM(gdb.stok), 0)"):
 				t.Errorf("hydrateStok must be skipped when order_by=stok: %s", query)
 				return &stubRows{cols: []string{"kode_brng", "total_stok"}}, nil
 			default:
@@ -381,8 +397,11 @@ func TestDaftarObat_WithDepo_AggregatesBatchesAndRestrictsToFarmasiDepo(t *testi
 		if len(calls) != 3 {
 			t.Fatalf("expected 3 queries (bangsal + COUNT + SELECT), got %d", len(calls))
 		}
-		if !strings.Contains(calls[2].query, "COALESCE((SELECT SUM(gdb.stok) FROM gudangbarang gdb WHERE gdb.kode_brng = dtb.kode_brng AND gdb.kd_bangsal = ?), 0) AS stok") {
-			t.Errorf("expected summed stock subquery in SELECT, got: %s", calls[2].query)
+		if !strings.Contains(calls[2].query, "INNER JOIN (SELECT kode_brng, SUM(stok) AS total_stok FROM gudangbarang WHERE kd_bangsal IN (?) GROUP BY kode_brng) gs ON gs.kode_brng = dtb.kode_brng") {
+			t.Errorf("expected derived table INNER JOIN gs in SELECT, got: %s", calls[2].query)
+		}
+		if !strings.Contains(calls[2].query, "COALESCE(gs.total_stok, 0) AS stok") {
+			t.Errorf("expected COALESCE(gs.total_stok, 0) AS stok in SELECT, got: %s", calls[2].query)
 		}
 	})
 
@@ -579,12 +598,12 @@ func TestCekKeberadaanObat_FiltersActiveStatus(t *testing.T) {
 	})
 
 	repo := NewRepository(db, "DPRJ")
-	found, err := repo.CekKeberadaanObat(context.Background(), []string{"OBT001", "OBT002"})
+	found, err := repo.CekKeberadaanObat(context.Background(), []string{"obt001", "OBT002"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !found["OBT001"] || found["OBT002"] {
-		t.Fatalf("unexpected map: %+v", found)
+	if !found["obt001"] || !found["OBT001"] || found["OBT002"] {
+		t.Fatalf("expected case-insensitive lookup match for obt001/OBT001, got: %+v", found)
 	}
 
 	calls := drv.getCalls()
@@ -593,6 +612,39 @@ func TestCekKeberadaanObat_FiltersActiveStatus(t *testing.T) {
 	}
 	if !strings.Contains(calls[0].query, "WHERE status = '1' AND kode_brng IN (?,?)") {
 		t.Fatalf("expected status = '1' filter in CekKeberadaanObat, got: %s", calls[0].query)
+	}
+}
+
+func TestDaftarObat_KeywordLikeWildcardAndKodeBrng_AndOffsetOverflowSafe(t *testing.T) {
+	db, drv := openStubObatDB(t, func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+		if strings.HasPrefix(query, "SELECT COUNT(*)") {
+			return &stubRows{cols: []string{"count"}, data: [][]driver.Value{{int64(1)}}}, nil
+		}
+		return &stubRows{cols: obatSelectColumns}, nil
+	})
+
+	repo := NewRepository(db, "DPRJ")
+	items, total, err := repo.DaftarObat(context.Background(), FilterDaftarObat{
+		Keyword: "para",
+		Page:    math.MaxInt,
+		Limit:   20,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if total != 1 || len(items) != 0 {
+		t.Fatalf("expected short-circuit empty slice on huge page overflow, got total=%d len=%d", total, len(items))
+	}
+
+	calls := drv.getCalls()
+	if len(calls) != 1 {
+		t.Fatalf("expected only COUNT query on huge page overflow, got %d", len(calls))
+	}
+	if !strings.Contains(calls[0].query, "(dtb.nama_brng LIKE ? OR dtb.kode_brng LIKE ? OR dtb.letak_barang LIKE ?)") {
+		t.Errorf("expected LIKE on nama_brng, kode_brng, letak_barang: %s", calls[0].query)
+	}
+	if len(calls[0].args) != 3 || calls[0].args[0].Value != "%para%" || calls[0].args[1].Value != "%para%" || calls[0].args[2].Value != "%para%" {
+		t.Errorf("expected %%para%% wildcard args, got: %+v", calls[0].args)
 	}
 }
 

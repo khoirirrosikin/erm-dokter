@@ -2,6 +2,7 @@ package formatter
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -11,15 +12,25 @@ type Umur struct {
 	Hari  int `json:"hari"`
 }
 
-func HitungUmur(tglLahirStr string) Umur {
-	tglLahir, err := time.Parse("2006-01-02", tglLahirStr)
-	if err != nil {
-		return Umur{}
+func hitungUmurPada(tglLahirStr string, sekarang time.Time) (Umur, bool) {
+	trimmed := strings.TrimSpace(tglLahirStr)
+	if trimmed == "" || trimmed == "0000-00-00" {
+		return Umur{}, false
 	}
 
-	sekarang := time.Now()
+	tglLahir, err := time.Parse("2006-01-02", trimmed)
+	if err != nil {
+		return Umur{}, false
+	}
+
 	y1, m1, d1 := tglLahir.Date()
 	y2, m2, d2 := sekarang.Date()
+
+	lahirDate := time.Date(y1, m1, d1, 0, 0, 0, 0, time.UTC)
+	sekarangDate := time.Date(y2, m2, d2, 0, 0, 0, 0, time.UTC)
+	if lahirDate.After(sekarangDate) {
+		return Umur{}, false
+	}
 
 	tahun := y2 - y1
 	bulan := int(m2) - int(m1)
@@ -34,7 +45,11 @@ func HitungUmur(tglLahirStr string) Umur {
 			thnSebelumnya--
 		}
 		hariDiBulanLalu := time.Date(thnSebelumnya, time.Month(blnSebelumnya+1), 0, 0, 0, 0, 0, time.UTC).Day()
-		hari += hariDiBulanLalu
+		anchorDay := d1
+		if anchorDay > hariDiBulanLalu {
+			anchorDay = hariDiBulanLalu
+		}
+		hari = (hariDiBulanLalu - anchorDay) + d2
 	}
 
 	if bulan < 0 {
@@ -43,17 +58,25 @@ func HitungUmur(tglLahirStr string) Umur {
 	}
 
 	if tahun < 0 {
-		return Umur{}
+		return Umur{}, false
 	}
 
 	return Umur{
 		Tahun: tahun,
 		Bulan: bulan,
 		Hari:  hari,
-	}
+	}, true
+}
+
+func HitungUmur(tglLahirStr string) Umur {
+	u, _ := hitungUmurPada(tglLahirStr, time.Now())
+	return u
 }
 
 func FormatUmur(tglLahirStr string) string {
-	u := HitungUmur(tglLahirStr)
+	u, ok := hitungUmurPada(tglLahirStr, time.Now())
+	if !ok {
+		return ""
+	}
 	return fmt.Sprintf("%d Th %d Bl %d Hr", u.Tahun, u.Bulan, u.Hari)
 }

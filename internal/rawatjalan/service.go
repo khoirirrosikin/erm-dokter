@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -41,7 +42,7 @@ type service struct {
 }
 
 func NewService(repo Repository, log *logger.Logger, urlAntreanPoli ...string) Service {
-	return NewServiceWithMaxEditJam(repo, log, 48, urlAntreanPoli...)
+	return NewServiceWithMaxEditJam(repo, log, 24, urlAntreanPoli...)
 }
 
 func NewServiceWithMaxEditJam(repo Repository, log *logger.Logger, maxEditJam int, urlAntreanPoli ...string) Service {
@@ -54,7 +55,7 @@ func NewServiceWithMaxEditJam(repo Repository, log *logger.Logger, maxEditJam in
 
 func NewServiceWithConfig(repo Repository, log *logger.Logger, maxEditJam int, urlAntreanPoli string, kodePenjaminKunciBayar ...string) Service {
 	if maxEditJam <= 0 {
-		maxEditJam = 48
+		maxEditJam = 24
 	}
 	return &service{
 		repo:                   repo,
@@ -270,7 +271,7 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 	targetURL := strings.TrimSpace(s.urlAntreanPoli)
 	if targetURL == "" {
 		s.log.Error("URL display antrean belum disetel di environment variable URL_ANTREAN_POLI")
-		return nil, apperror.NewBusinessError("URL display antrean poli belum dikonfigurasi pada sistem")
+		return nil, errors.New("URL display antrean poli belum dikonfigurasi pada sistem")
 	}
 
 	formData := url.Values{}
@@ -288,13 +289,16 @@ func (s *service) PanggilAntrean(ctx context.Context, noRawat string, kdPoli str
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		s.log.Error("Gagal mengirim request panggil antrean ke display (%s): %v", targetURL, err)
-		return nil, apperror.NewBusinessError("Gagal menghubungi server display antrean", err.Error())
+		return nil, fmt.Errorf("gagal menghubungi server display antrean: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode >= 400 {
 		s.log.Error("Display antrean merespon error status %d", resp.StatusCode)
-		return nil, apperror.NewBusinessError(fmt.Sprintf("Server display antrean merespon status error %d", resp.StatusCode))
+		return nil, fmt.Errorf("server display antrean merespon status error %d", resp.StatusCode)
 	}
 
 	s.log.Info("Berhasil panggil antrean display untuk no_rawat: %s, kd_poli: %s", noRawat, resolvedPoli)

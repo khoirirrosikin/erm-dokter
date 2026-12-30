@@ -1,6 +1,7 @@
 package rawatinap_test
 
 import (
+	"math"
 	"testing"
 
 	"erm-dokter/internal/rawatinap"
@@ -44,18 +45,21 @@ func TestFilterPasienRawatInap_Sanitize(t *testing.T) {
 		{
 			name: "Trim whitespace on filters",
 			input: rawatinap.FilterPasienRawatInap{
-				Bangsal:  "  B01  ",
-				Kelas:    "  Kelas 1  ",
-				Penjamin: "  BPJ  ",
-				Keyword:  "  Pasien Budi  ",
-				Tanggal:  "  2026-09-01,2026-09-08  ",
+				Bangsal:         "  B01  ",
+				Kelas:           "  Kelas 1  ",
+				Penjamin:        "  BPJ  ",
+				ScopeDPJP:       "  dpjp  ",
+				StatusKunjungan: "  tanggal_mrs  ",
+				OrderBy:         "  nama_pasien  ",
+				Keyword:         "  Pasien Budi  ",
+				Tanggal:         "  2026-09-01,2026-09-08  ",
 			},
 			expected: rawatinap.FilterPasienRawatInap{
 				Page:            1,
 				Limit:           20,
-				StatusKunjungan: rawatinap.StatusKunjunganBelumKRS,
-				ScopeDPJP:       rawatinap.ScopeDPJPSemua,
-				OrderBy:         rawatinap.OrderByWaktuMRS,
+				StatusKunjungan: rawatinap.StatusKunjunganTanggalMRS,
+				ScopeDPJP:       rawatinap.ScopeDPJPDokter,
+				OrderBy:         rawatinap.OrderByNamaPasien,
 				SortOrder:       "DESC",
 				Bangsal:         "B01",
 				Kelas:           "Kelas 1",
@@ -139,25 +143,25 @@ func TestFilterPasienRawatInap_Validate(t *testing.T) {
 		if errs == nil {
 			t.Fatal("expected validation errors, got nil")
 		}
-		if _, ok := errs["sort_order"]; !ok {
+		if _, ok := errs.Fields["sort_order"]; !ok {
 			t.Error("expected error for sort_order")
 		}
-		if _, ok := errs["order_by"]; !ok {
+		if _, ok := errs.Fields["order_by"]; !ok {
 			t.Error("expected error for order_by")
 		}
-		if _, ok := errs["status_kunjungan"]; !ok {
+		if _, ok := errs.Fields["status_kunjungan"]; !ok {
 			t.Error("expected error for status_kunjungan")
 		}
-		if _, ok := errs["status_pulang"]; !ok {
+		if _, ok := errs.Fields["status_pulang"]; !ok {
 			t.Error("expected error for status_pulang")
 		}
-		if _, ok := errs["scope_dpjp"]; !ok {
+		if _, ok := errs.Fields["scope_dpjp"]; !ok {
 			t.Error("expected error for scope_dpjp")
 		}
-		if _, ok := errs["keyword"]; !ok {
+		if _, ok := errs.Fields["keyword"]; !ok {
 			t.Error("expected error for keyword")
 		}
-		if _, ok := errs["tanggal"]; !ok {
+		if _, ok := errs.Fields["tanggal"]; !ok {
 			t.Error("expected error for tanggal")
 		}
 	})
@@ -279,6 +283,53 @@ func TestFilterPasienRawatInap_Offset(t *testing.T) {
 	if got := f.Offset(); got != 30 {
 		t.Errorf("Offset() = %d, want 30", got)
 	}
+
+	fOverflow := rawatinap.FilterPasienRawatInap{
+		Page:  math.MaxInt,
+		Limit: 100,
+	}
+	if got := fOverflow.Offset(); got != math.MaxInt {
+		t.Errorf("Offset() overflow = %d, want math.MaxInt", got)
+	}
+
+	fZero := rawatinap.FilterPasienRawatInap{Page: 0, Limit: 20}
+	if got := fZero.Offset(); got != 0 {
+		t.Errorf("Offset() for Page<=0 = %d, want 0", got)
+	}
+}
+
+func TestFilterPasienRawatInap_Sanitize_MaxPageAndMaxOffset(t *testing.T) {
+	t.Run("Caps Page to MaxPageRanap when Limit is small", func(t *testing.T) {
+		f := rawatinap.FilterPasienRawatInap{
+			Page:  999999,
+			Limit: 10,
+		}
+		f.Sanitize()
+		if f.Page != rawatinap.MaxPageRanap {
+			t.Errorf("Page got %d, want %d", f.Page, rawatinap.MaxPageRanap)
+		}
+		if f.Offset() > rawatinap.MaxOffsetRanap {
+			t.Errorf("Offset() got %d, want <= %d", f.Offset(), rawatinap.MaxOffsetRanap)
+		}
+	})
+
+	t.Run("Caps Page by MaxOffsetRanap when Limit is 100", func(t *testing.T) {
+		f := rawatinap.FilterPasienRawatInap{
+			Page:  500,
+			Limit: 500,
+		}
+		f.Sanitize()
+		if f.Limit != rawatinap.MaxLimitRanap {
+			t.Errorf("Limit got %d, want %d", f.Limit, rawatinap.MaxLimitRanap)
+		}
+		wantMaxPage := rawatinap.MaxOffsetRanap/rawatinap.MaxLimitRanap + 1
+		if f.Page != wantMaxPage {
+			t.Errorf("Page got %d, want %d", f.Page, wantMaxPage)
+		}
+		if f.Offset() > rawatinap.MaxOffsetRanap {
+			t.Errorf("Offset() got %d, want <= %d", f.Offset(), rawatinap.MaxOffsetRanap)
+		}
+	})
 }
 
 func TestKunjunganRawatInap_Formatters(t *testing.T) {

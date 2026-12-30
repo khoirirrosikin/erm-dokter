@@ -57,6 +57,10 @@ func (m *mockConcurrentRJ) GetInfoRegistrasi(ctx context.Context, noRawat string
 	}, nil
 }
 
+func (m *mockConcurrentRJ) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
+	return true, true, nil
+}
+
 type mockConcurrentRI struct {
 	rawatinap.Service
 }

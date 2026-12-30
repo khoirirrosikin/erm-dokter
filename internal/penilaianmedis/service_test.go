@@ -223,8 +223,17 @@ type mockRawatJalanService struct {
 	rawatjalan.Service
 	tglReg, jamReg string
 	stts           string
+	kodeDokter     string
 	exists         bool
 	err            error
+	cekAksesFn     func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
+	if m.cekAksesFn != nil {
+		return m.cekAksesFn(ctx, noRawat, kodeDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) DaftarAntreanDokter(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, shared.PaginationMeta, error) {
@@ -253,6 +262,7 @@ func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat s
 	return &rawatjalan.InfoRegistrasiPasien{
 		TanggalRegistrasi: m.tglReg,
 		JamRegistrasi:     m.jamReg,
+		KodeDokter:        m.kodeDokter,
 		StatusPemeriksaan: stts,
 	}, nil
 }
@@ -272,6 +282,7 @@ func (m *mockRawatJalanService) DaftarJenisAntrean(ctx context.Context) []rawatj
 type mockRawatInapService struct {
 	rawatinap.Service
 	cekStatusKamarInapFunc     func(ctx context.Context, noRawat string) (bool, bool, error)
+	cekAksesKunjunganRanapFunc func(ctx context.Context, noRawat, kodeDokter string) (bool, error)
 	getWaktuKeluarTerakhirFunc func(ctx context.Context, noRawat string) (string, string, error)
 }
 
@@ -280,6 +291,13 @@ func (m *mockRawatInapService) CekStatusKamarInap(ctx context.Context, noRawat s
 		return m.cekStatusKamarInapFunc(ctx, noRawat)
 	}
 	return false, false, nil
+}
+
+func (m *mockRawatInapService) CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+	if m.cekAksesKunjunganRanapFunc != nil {
+		return m.cekAksesKunjunganRanapFunc(ctx, noRawat, kodeDokter)
+	}
+	return true, nil
 }
 
 func (m *mockRawatInapService) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (string, string, error) {
@@ -294,7 +312,7 @@ func TestService_Referensi(t *testing.T) {
 	svc := NewService(&mockRepository{}, &mockRawatJalanService{}, &mockRawatInapService{}, 48, log)
 	ref := svc.Referensi(context.Background())
 
-	if len(ref.Anamnesis) == 0 || len(ref.Keadaan) == 0 || len(ref.Kesadaran) == 0 || len(ref.StatusFisik) == 0 {
+	if len(ref.Anamnesis) == 0 || len(ref.Keadaan) == 0 || len(ref.Kesadaran) == 0 || len(ref.StatusFisik) == 0 || len(ref.Kontraksi) == 0 {
 		t.Errorf("expected all reference options to be non-empty, got: %+v", ref)
 	}
 }
@@ -409,11 +427,11 @@ func TestService_SimpanPenilaianMedisRalan_EarlierThanRegistration(t *testing.T)
 	if err == nil {
 		t.Fatal("expected validation error when waktu penilaian is before waktu_registrasi")
 	}
-	var valErr apperror.ValidationError
+	var valErr *apperror.ValidationError
 	if !errors.As(err, &valErr) {
 		t.Fatalf("expected ValidationError, got %v", err)
 	}
-	if valErr["tanggal_penilaian"] == "" {
+	if valErr.Fields["tanggal_penilaian"] == "" {
 		t.Errorf("expected error on tanggal_penilaian, got: %+v", valErr)
 	}
 }
@@ -2313,8 +2331,8 @@ func TestPenilaianMedis_PostCheckoutRanapAndWaktuKeluarCap(t *testing.T) {
 			NoRawat:                 "2026/04/22/000001",
 			DataPenilaianMedisRanap: DataPenilaianMedisRanap{TanggalPenilaian: inputAfter, KeluhanUtama: "Demam", Diagnosis: "Febris", TataLaksana: "PCT"},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["tanggal_penilaian"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["tanggal_penilaian"] == "" {
 			t.Fatalf("expected ValidationError on tanggal_penilaian when input > checkout, got %v", err)
 		}
 	})
@@ -2499,6 +2517,341 @@ func TestService_PenilaianMedis_Bug35_PutPreservesTimestampAndPostAutoClampsPost
 		}
 		if repo.simpanRanapCalledReq.TanggalPenilaian != expectedClamped {
 			t.Fatalf("expected clamped TanggalPenilaian %q, got %q", expectedClamped, repo.simpanRanapCalledReq.TanggalPenilaian)
+		}
+	})
+}
+
+func TestService_PenilaianMedis_Bug29_Tanggal10KarakterClampRegistrasi(t *testing.T) {
+	now := time.Now()
+	regDate := now.AddDate(0, 0, -1).Format("2006-01-02")
+	regJam := "23:59:59"
+	expectedRegTimestamp := fmt.Sprintf("%s %s", regDate, regJam)
+	noRawat := "2026/12/27/000001"
+
+	rj := &mockRawatJalanService{
+		tglReg: regDate,
+		jamReg: regJam,
+		exists: true,
+	}
+
+	t.Run("POST dengan tanggal 10 karakter pada hari registrasi di-clamp ke waktu registrasi saat jam auto lebih awal", func(t *testing.T) {
+		repo := &mockRepository{
+			detailData: &PenilaianMedisRalan{NoRawat: noRawat, KodeDokter: "DR001"},
+		}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+
+		req := SimpanPenilaianMedisRalanRequest{
+			NoRawat: noRawat,
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{
+				TanggalPenilaian: regDate,
+				KeluhanUtama:     "Demam",
+				Diagnosis:        "Febris",
+				TataLaksana:      "Paracetamol",
+			},
+		}
+		req.Sanitize()
+
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, req); err != nil {
+			t.Fatalf("expected POST with date-only on registration date to succeed, got %v", err)
+		}
+		if repo.simpanCalledReq.TanggalPenilaian != expectedRegTimestamp {
+			t.Fatalf("expected clamped TanggalPenilaian %q, got %q", expectedRegTimestamp, repo.simpanCalledReq.TanggalPenilaian)
+		}
+	})
+
+	t.Run("PUT dengan tanggal 10 karakter pada hari registrasi juga di-clamp ke waktu registrasi", func(t *testing.T) {
+		repo := &mockRepository{
+			detailData: &PenilaianMedisRalan{NoRawat: noRawat, KodeDokter: "DR001", NamaDokter: "dr. Budi"},
+		}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+
+		req := UpdatePenilaianMedisRalanRequest{
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{
+				TanggalPenilaian: regDate,
+				KeluhanUtama:     "Demam",
+				Diagnosis:        "Febris",
+				TataLaksana:      "Paracetamol",
+			},
+		}
+		req.Sanitize()
+
+		if _, err := svc.UpdatePenilaianMedisRalan(context.Background(), "DR001", noRawat, req); err != nil {
+			t.Fatalf("expected PUT with date-only on registration date to succeed, got %v", err)
+		}
+		if repo.updateCalledReq.TanggalPenilaian != expectedRegTimestamp {
+			t.Fatalf("expected clamped TanggalPenilaian %q, got %q", expectedRegTimestamp, repo.updateCalledReq.TanggalPenilaian)
+		}
+	})
+
+	t.Run("Timestamp eksplisit sebelum registrasi dan tanggal sebelum hari registrasi tetap ditolak", func(t *testing.T) {
+		svc := NewService(&mockRepository{}, rj, &mockRawatInapService{}, 48, logger.New())
+
+		explicitBefore := SimpanPenilaianMedisRalanRequest{
+			NoRawat: noRawat,
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{
+				TanggalPenilaian: regDate + " 10:00:00",
+				KeluhanUtama:     "Demam",
+				Diagnosis:        "Febris",
+				TataLaksana:      "Paracetamol",
+			},
+		}
+		explicitBefore.Sanitize()
+		var valErr *apperror.ValidationError
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, explicitBefore); !errors.As(err, &valErr) || valErr.Fields["tanggal_penilaian"] == "" {
+			t.Fatalf("expected explicit timestamp before registration to be rejected, got %v", err)
+		}
+
+		dayBefore := SimpanPenilaianMedisRalanRequest{
+			NoRawat: noRawat,
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{
+				TanggalPenilaian: now.AddDate(0, 0, -2).Format("2006-01-02"),
+				KeluhanUtama:     "Demam",
+				Diagnosis:        "Febris",
+				TataLaksana:      "Paracetamol",
+			},
+		}
+		dayBefore.Sanitize()
+		valErr = nil
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", noRawat, dayBefore); !errors.As(err, &valErr) || valErr.Fields["tanggal_penilaian"] == "" {
+			t.Fatalf("expected date-only strictly before registration day to be rejected, got %v", err)
+		}
+	})
+}
+
+func TestPenilaianMedis_MaxEditRalan24JamDanOtorisasi3UnitRalan(t *testing.T) {
+	now := time.Now()
+
+	t.Run("Ralan/IGD/Ralan-Kandungan > 24 jam (26 jam) ditolak 403 default dan bisa diubah via SetMaxEditRalanJam", func(t *testing.T) {
+		reg26h := now.Add(-26 * time.Hour)
+		rj := &mockRawatJalanService{
+			tglReg: reg26h.Format("2006-01-02"),
+			jamReg: reg26h.Format("15:04:05"),
+			exists: true,
+		}
+		repo := &mockRepository{
+			detailData:               &PenilaianMedisRalan{NoRawat: "2026/04/22/000010"},
+			detailIGDData:            &PenilaianMedisIGD{NoRawat: "2026/04/22/000010"},
+			detailRalanKandunganData: &PenilaianMedisRalanKandungan{NoRawat: "2026/04/22/000010"},
+		}
+		svc := NewService(repo, rj, &mockRawatInapService{}, 48, logger.New())
+		ts := now.Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", "2026/04/22/000010", SimpanPenilaianMedisRalanRequest{
+			NoRawat: "2026/04/22/000010",
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{TanggalPenilaian: ts, KeluhanUtama: "Demam", Diagnosis: "Febris", TataLaksana: "PCT"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for Ralan > 24h, got %v", err)
+		}
+
+		fErr = nil
+		if _, err := svc.SimpanPenilaianMedisIGD(context.Background(), "DR001", "2026/04/22/000010", SimpanPenilaianMedisIGDRequest{
+			NoRawat: "2026/04/22/000010",
+			DataPenilaianMedisIGD: DataPenilaianMedisIGD{TanggalPenilaian: ts, KeluhanUtama: "Sesak", Diagnosis: "Asma", TataLaksana: "O2"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for IGD > 24h, got %v", err)
+		}
+
+		fErr = nil
+		if _, err := svc.SimpanPenilaianMedisRalanKandungan(context.Background(), "DR001", "2026/04/22/000010", SimpanPenilaianMedisRalanKandunganRequest{
+			NoRawat: "2026/04/22/000010",
+			DataPenilaianMedisRalanKandungan: DataPenilaianMedisRalanKandungan{TanggalPenilaian: ts, KeluhanUtama: "Mules", Diagnosis: "G1P0A0", TataLaksana: "Obs"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for Ralan Kandungan > 24h, got %v", err)
+		}
+
+		svc.SetMaxEditRalanJam(30)
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR001", "2026/04/22/000010", SimpanPenilaianMedisRalanRequest{
+			NoRawat: "2026/04/22/000010",
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{TanggalPenilaian: ts, KeluhanUtama: "Demam", Diagnosis: "Febris", TataLaksana: "PCT"},
+		}); err != nil {
+			t.Fatalf("expected allowed after SetMaxEditRalanJam(30), got %v", err)
+		}
+	})
+
+	t.Run("Ranap & Ranap Kandungan pasca-keluar 30 jam tetap diizinkan dalam batas 48 jam", func(t *testing.T) {
+		reg := now.Add(-72 * time.Hour)
+		checkout := now.Add(-30 * time.Hour)
+		rj := &mockRawatJalanService{tglReg: reg.Format("2006-01-02"), jamReg: reg.Format("15:04:05"), exists: true}
+		ri := &mockRawatInapService{
+			cekStatusKamarInapFunc: func(ctx context.Context, noRawat string) (bool, bool, error) {
+				return false, true, nil
+			},
+			getWaktuKeluarTerakhirFunc: func(ctx context.Context, noRawat string) (string, string, error) {
+				return checkout.Format("2006-01-02"), checkout.Format("15:04:05"), nil
+			},
+		}
+		repo := &mockRepository{
+			detailRanapData:          &PenilaianMedisRanap{NoRawat: "2026/04/22/000011"},
+			detailRanapKandunganData: &PenilaianMedisRanapKandungan{NoRawat: "2026/04/22/000011"},
+		}
+		svc := NewService(repo, rj, ri, 48, logger.New())
+		ts := checkout.Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
+
+		if _, err := svc.SimpanPenilaianMedisRanap(context.Background(), "DR001", "2026/04/22/000011", SimpanPenilaianMedisRanapRequest{
+			NoRawat: "2026/04/22/000011",
+			DataPenilaianMedisRanap: DataPenilaianMedisRanap{TanggalPenilaian: ts, KeluhanUtama: "Sesak", Diagnosis: "Pneumonia", TataLaksana: "AB"},
+		}); err != nil {
+			t.Fatalf("expected Ranap 30h post-checkout allowed within 48h, got %v", err)
+		}
+		if _, err := svc.SimpanPenilaianMedisRanapKandungan(context.Background(), "DR001", "2026/04/22/000011", SimpanPenilaianMedisRanapKandunganRequest{
+			NoRawat: "2026/04/22/000011",
+			DataPenilaianMedisRanapKandungan: DataPenilaianMedisRanapKandungan{TanggalPenilaian: ts, KeluhanUtama: "Mules", Diagnosis: "G2P1A0", TataLaksana: "Obs"},
+		}); err != nil {
+			t.Fatalf("expected Ranap Kandungan 30h post-checkout allowed within 48h, got %v", err)
+		}
+	})
+
+	t.Run("Simpan 3 unit Ralan menolak 403 bila bukan DPJP/konsulen", func(t *testing.T) {
+		reg := now.Add(-1 * time.Hour)
+		rj := &mockRawatJalanService{
+			tglReg:     reg.Format("2006-01-02"),
+			jamReg:     reg.Format("15:04:05"),
+			kodeDokter: "DR_DPJP",
+			exists:     true,
+			cekAksesFn: func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+		svc := NewService(&mockRepository{}, rj, &mockRawatInapService{}, 48, logger.New())
+		ts := now.Format("2006-01-02 15:04:05")
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.SimpanPenilaianMedisRalan(context.Background(), "DR_LAIN", "2026/04/22/000012", SimpanPenilaianMedisRalanRequest{
+			NoRawat: "2026/04/22/000012",
+			DataPenilaianMedisRalan: DataPenilaianMedisRalan{TanggalPenilaian: ts, KeluhanUtama: "Demam", Diagnosis: "Febris", TataLaksana: "PCT"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden for unauthorized Ralan doctor, got %v", err)
+		}
+
+		fErr = nil
+		if _, err := svc.SimpanPenilaianMedisIGD(context.Background(), "DR_LAIN", "2026/04/22/000012", SimpanPenilaianMedisIGDRequest{
+			NoRawat: "2026/04/22/000012",
+			DataPenilaianMedisIGD: DataPenilaianMedisIGD{TanggalPenilaian: ts, KeluhanUtama: "Sesak", Diagnosis: "Asma", TataLaksana: "O2"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden for unauthorized IGD doctor, got %v", err)
+		}
+
+		fErr = nil
+		if _, err := svc.SimpanPenilaianMedisRalanKandungan(context.Background(), "DR_LAIN", "2026/04/22/000012", SimpanPenilaianMedisRalanKandunganRequest{
+			NoRawat: "2026/04/22/000012",
+			DataPenilaianMedisRalanKandungan: DataPenilaianMedisRalanKandungan{TanggalPenilaian: ts, KeluhanUtama: "Mules", Diagnosis: "G1P0A0", TataLaksana: "Obs"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden for unauthorized Ralan Kandungan doctor, got %v", err)
+		}
+	})
+}
+
+func TestPenilaianMedis_Round1C_OtorisasiRanap(t *testing.T) {
+	now := time.Now()
+	reg := now.Add(-2 * time.Hour)
+	ts := now.Format("2006-01-02 15:04:05")
+	noRawat := "2026/04/22/000099"
+
+	rj := &mockRawatJalanService{
+		tglReg:     reg.Format("2006-01-02"),
+		jamReg:     reg.Format("15:04:05"),
+		kodeDokter: "DR_REG",
+		exists:     true,
+	}
+	ri := &mockRawatInapService{
+		cekStatusKamarInapFunc: func(ctx context.Context, nr string) (bool, bool, error) {
+			return true, true, nil
+		},
+		cekAksesKunjunganRanapFunc: func(ctx context.Context, nr, kd string) (bool, error) {
+			return kd == "DR_DPJP", nil
+		},
+	}
+
+	t.Run("PenilaianMedisRanap menolak 403 bila bukan DPJP/registrasi dan mengizinkan DPJP serta dokter registrasi", func(t *testing.T) {
+		repo := &mockRepository{
+			detailRanapData: &PenilaianMedisRanap{NoRawat: noRawat, KodeDokter: "DR_LAIN"},
+		}
+		svc := NewService(repo, rj, ri, 48, logger.New())
+
+		simpanReq := SimpanPenilaianMedisRanapRequest{
+			NoRawat:                 noRawat,
+			DataPenilaianMedisRanap: DataPenilaianMedisRanap{TanggalPenilaian: ts, KeluhanUtama: "Sesak", Diagnosis: "Pneumonia", TataLaksana: "AB"},
+		}
+		updateReq := UpdatePenilaianMedisRanapRequest{
+			DataPenilaianMedisRanap: simpanReq.DataPenilaianMedisRanap,
+		}
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.SimpanPenilaianMedisRanap(context.Background(), "DR_LAIN", noRawat, simpanReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden on SimpanPenilaianMedisRanap for unauthorized doctor, got %T (%v)", err, err)
+		}
+		fErr = nil
+		if _, err := svc.UpdatePenilaianMedisRanap(context.Background(), "DR_LAIN", noRawat, updateReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden on UpdatePenilaianMedisRanap for unauthorized doctor, got %T (%v)", err, err)
+		}
+		fErr = nil
+		if err := svc.HapusPenilaianMedisRanap(context.Background(), "DR_LAIN", noRawat); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden on HapusPenilaianMedisRanap for unauthorized doctor, got %T (%v)", err, err)
+		}
+
+		// DPJP Ranap diizinkan
+		repo.detailRanapData = &PenilaianMedisRanap{NoRawat: noRawat, KodeDokter: "DR_DPJP"}
+		if _, err := svc.SimpanPenilaianMedisRanap(context.Background(), "DR_DPJP", noRawat, simpanReq); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on SimpanPenilaianMedisRanap, got %v", err)
+		}
+		if _, err := svc.UpdatePenilaianMedisRanap(context.Background(), "DR_DPJP", noRawat, updateReq); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on UpdatePenilaianMedisRanap, got %v", err)
+		}
+		if err := svc.HapusPenilaianMedisRanap(context.Background(), "DR_DPJP", noRawat); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on HapusPenilaianMedisRanap, got %v", err)
+		}
+
+		// Dokter registrasi diizinkan
+		repo.detailRanapData = &PenilaianMedisRanap{NoRawat: noRawat, KodeDokter: "DR_REG"}
+		if _, err := svc.SimpanPenilaianMedisRanap(context.Background(), "DR_REG", noRawat, simpanReq); err != nil {
+			t.Fatalf("expected registration doctor allowed on SimpanPenilaianMedisRanap, got %v", err)
+		}
+	})
+
+	t.Run("PenilaianMedisRanapKandungan menolak 403 bila bukan DPJP/registrasi dan mengizinkan DPJP serta dokter registrasi", func(t *testing.T) {
+		repo := &mockRepository{
+			detailRanapKandunganData: &PenilaianMedisRanapKandungan{NoRawat: noRawat, KodeDokter: "DR_LAIN"},
+		}
+		svc := NewService(repo, rj, ri, 48, logger.New())
+
+		simpanReq := SimpanPenilaianMedisRanapKandunganRequest{
+			NoRawat:                          noRawat,
+			DataPenilaianMedisRanapKandungan: DataPenilaianMedisRanapKandungan{TanggalPenilaian: ts, KeluhanUtama: "Mules", Diagnosis: "G2P1A0", TataLaksana: "Obs"},
+		}
+		updateReq := UpdatePenilaianMedisRanapKandunganRequest{
+			DataPenilaianMedisRanapKandungan: simpanReq.DataPenilaianMedisRanapKandungan,
+		}
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.SimpanPenilaianMedisRanapKandungan(context.Background(), "DR_LAIN", noRawat, simpanReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden on SimpanPenilaianMedisRanapKandungan for unauthorized doctor, got %T (%v)", err, err)
+		}
+		fErr = nil
+		if _, err := svc.UpdatePenilaianMedisRanapKandungan(context.Background(), "DR_LAIN", noRawat, updateReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden on UpdatePenilaianMedisRanapKandungan for unauthorized doctor, got %T (%v)", err, err)
+		}
+		fErr = nil
+		if err := svc.HapusPenilaianMedisRanapKandungan(context.Background(), "DR_LAIN", noRawat); !errors.As(err, &fErr) {
+			t.Fatalf("expected 403 Forbidden on HapusPenilaianMedisRanapKandungan for unauthorized doctor, got %T (%v)", err, err)
+		}
+
+		// DPJP Ranap diizinkan
+		repo.detailRanapKandunganData = &PenilaianMedisRanapKandungan{NoRawat: noRawat, KodeDokter: "DR_DPJP"}
+		if _, err := svc.SimpanPenilaianMedisRanapKandungan(context.Background(), "DR_DPJP", noRawat, simpanReq); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on SimpanPenilaianMedisRanapKandungan, got %v", err)
+		}
+		if _, err := svc.UpdatePenilaianMedisRanapKandungan(context.Background(), "DR_DPJP", noRawat, updateReq); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on UpdatePenilaianMedisRanapKandungan, got %v", err)
+		}
+		if err := svc.HapusPenilaianMedisRanapKandungan(context.Background(), "DR_DPJP", noRawat); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on HapusPenilaianMedisRanapKandungan, got %v", err)
+		}
+
+		// Dokter registrasi diizinkan
+		repo.detailRanapKandunganData = &PenilaianMedisRanapKandungan{NoRawat: noRawat, KodeDokter: "DR_REG"}
+		if _, err := svc.SimpanPenilaianMedisRanapKandungan(context.Background(), "DR_REG", noRawat, simpanReq); err != nil {
+			t.Fatalf("expected registration doctor allowed on SimpanPenilaianMedisRanapKandungan, got %v", err)
 		}
 	})
 }

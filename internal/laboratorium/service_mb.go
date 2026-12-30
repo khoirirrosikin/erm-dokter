@@ -15,7 +15,7 @@ import (
 func (s *service) SimpanPermintaanLabMB(ctx context.Context, kodeDokterLogin string, statusLanjut shared.StatusLanjut, req SimpanPermintaanLabMBRequest) (*DetailPermintaanLabMB, error) {
 	noRawat := req.NoRawat
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "dibuat"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "dibuat"); err != nil {
 		return nil, err
 	}
 
@@ -53,7 +53,7 @@ func (s *service) UpdatePermintaanLabMB(ctx context.Context, kodeDokterLogin, no
 		return nil, err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "diubah"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -80,8 +80,9 @@ func (s *service) UpdatePermintaanLabMB(ctx context.Context, kodeDokterLogin, no
 }
 
 func (s *service) validasiTindakanDanTemplateLabMB(ctx context.Context, noRawat string, req SimpanPermintaanLabMBRequest) ([]string, map[string][]int, error) {
-	dupErrs := make(apperror.ValidationError)
+	dupErrs := make(map[string]string)
 	var kodeTindakanList []string
+	var autoFillKodeList []string
 	templateMap := make(map[string][]int)
 	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
 
@@ -105,10 +106,12 @@ func (s *service) validasiTindakanDanTemplateLabMB(ctx context.Context, noRawat 
 				seenTemplate[idTmpl] = true
 				templateMap[item.KodeTindakan] = append(templateMap[item.KodeTindakan], idTmpl)
 			}
+		} else if item.KodeTindakan != "" {
+			autoFillKodeList = append(autoFillKodeList, item.KodeTindakan)
 		}
 	}
 	if len(dupErrs) > 0 {
-		return nil, nil, dupErrs
+		return nil, nil, apperror.NewValidationError(dupErrs)
 	}
 
 	foundTindakan, err := s.tindakanService.CekKeberadaanTindakanLab(ctx, shared.KategoriLabMB, kodeTindakanList)
@@ -117,7 +120,7 @@ func (s *service) validasiTindakanDanTemplateLabMB(ctx context.Context, noRawat 
 		return nil, nil, err
 	}
 
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	for i, item := range req.Pemeriksaan {
 		if !foundTindakan[item.KodeTindakan] {
 			valErrs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: Data master tindakan laboratorium tidak ditemukan", i+1)
@@ -125,27 +128,42 @@ func (s *service) validasiTindakanDanTemplateLabMB(ctx context.Context, noRawat 
 	}
 	if len(valErrs) > 0 {
 		s.log.Warn("Validasi keberadaan tindakan lab MB gagal untuk no_rawat %s: %+v", noRawat, valErrs)
-		return nil, nil, valErrs
+		return nil, nil, apperror.NewValidationError(valErrs)
 	}
 
-	foundTemplates, err := s.tindakanService.CekKeberadaanTemplateLab(ctx, kodeTindakanList, templateMap)
-	if err != nil {
-		s.log.Error("Gagal memeriksa keberadaan template lab MB: %v", err)
-		return nil, nil, err
-	}
+	if len(templateMap) > 0 {
+		foundTemplates, err := s.tindakanService.CekKeberadaanTemplateLab(ctx, kodeTindakanList, templateMap)
+		if err != nil {
+			s.log.Error("Gagal memeriksa keberadaan template lab MB: %v", err)
+			return nil, nil, err
+		}
 
-	for i, item := range req.Pemeriksaan {
-		prefix := fmt.Sprintf("pemeriksaan[%d]", i)
-		tmplMapForTindakan := foundTemplates[item.KodeTindakan]
-		for j, idTmpl := range item.KodeTemplate {
-			if tmplMapForTindakan == nil || !tmplMapForTindakan[idTmpl] {
-				valErrs[fmt.Sprintf("%s.id_template[%d]", prefix, j)] = fmt.Sprintf("Pemeriksaan ke-%d parameter ke-%d: Template pengujian tidak terdaftar pada tindakan ini", i+1, j+1)
+		for i, item := range req.Pemeriksaan {
+			prefix := fmt.Sprintf("pemeriksaan[%d]", i)
+			tmplMapForTindakan := foundTemplates[item.KodeTindakan]
+			for j, idTmpl := range item.KodeTemplate {
+				if tmplMapForTindakan == nil || !tmplMapForTindakan[idTmpl] {
+					valErrs[fmt.Sprintf("%s.id_template[%d]", prefix, j)] = fmt.Sprintf("Pemeriksaan ke-%d parameter ke-%d: Template pengujian tidak terdaftar pada tindakan ini", i+1, j+1)
+				}
 			}
 		}
+		if len(valErrs) > 0 {
+			s.log.Warn("Validasi template lab MB gagal untuk no_rawat %s: %+v", noRawat, valErrs)
+			return nil, nil, apperror.NewValidationError(valErrs)
+		}
 	}
-	if len(valErrs) > 0 {
-		s.log.Warn("Validasi template lab MB gagal untuk no_rawat %s: %+v", noRawat, valErrs)
-		return nil, nil, valErrs
+
+	if len(autoFillKodeList) > 0 {
+		autoTemplates, err := s.repo.GetTemplateIDsByTindakan(ctx, autoFillKodeList)
+		if err != nil {
+			s.log.Error("Gagal mengambil template default tindakan lab MB: %v", err)
+			return nil, nil, err
+		}
+		for _, kode := range autoFillKodeList {
+			if ids := autoTemplates[kode]; len(ids) > 0 {
+				templateMap[kode] = ids
+			}
+		}
 	}
 
 	return kodeTindakanList, templateMap, nil
@@ -219,7 +237,7 @@ func (s *service) HapusPermintaanLabMB(ctx context.Context, noRawat string, noPe
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, "", "", orderStatus, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, "", "", orderStatus, "dihapus"); err != nil {
 		return err
 	}
 

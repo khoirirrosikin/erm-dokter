@@ -18,6 +18,7 @@ func provideResumePasien(
 	rawatInapSvc rawatinap.Service,
 ) *resumepasien.Handler {
 	repo := resumepasien.NewRepository(db)
-	svc := resumepasien.NewService(repo, rawatJalanSvc, rawatInapSvc, cfg.MaxEditRekamMedisJam, log)
+	svc := resumepasien.NewService(repo, rawatJalanSvc, rawatInapSvc, resolveMaxEditRanapJam(cfg), log)
+	svc.SetMaxEditRalanJam(resolveMaxEditRalanJam(cfg))
 	return resumepasien.NewHandler(svc, cfg.EncryptionKey)
 }

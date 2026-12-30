@@ -51,6 +51,7 @@ func (h *Handler) DaftarAntreanDokter(w http.ResponseWriter, r *http.Request) {
 		Tanggal:           q.Get("tanggal"),
 		Penjamin:          q.Get("penjamin"),
 		StatusPemeriksaan: StatusPemeriksaan(q.Get("status_pemeriksaan")),
+		StatusBayar:       StatusBayar(q.Get("status_bayar")),
 		JenisAntrean:      JenisAntrean(q.Get("jenis_antrean")),
 		StatusLanjut:      shared.StatusLanjut(q.Get("status_lanjut")),
 		Keyword:           q.Get("keyword"),

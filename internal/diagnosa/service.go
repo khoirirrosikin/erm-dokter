@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"erm-dokter/internal/master"
 	"erm-dokter/internal/pkg/database"
@@ -32,6 +35,47 @@ type Service interface {
 	HapusProsedur(ctx context.Context, kodeDokter string, id IdProsedur) error
 	ReorderProsedur(ctx context.Context, kodeDokter, noRawat string, status shared.StatusLanjut, req ReorderRequest) error
 	SimulasiEklaim(ctx context.Context, kodeDokter, noRawat string, statusLanjut shared.StatusLanjut, req SimulasiEklaimRequest) (*SimulasiEklaimResponse, error)
+	SetMaxEditRalanJam(jam int)
+}
+
+type keyedLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+type keyedMutex struct {
+	mu      sync.Mutex
+	entries map[string]*keyedLockEntry
+}
+
+func newKeyedMutex() *keyedMutex {
+	return &keyedMutex{entries: make(map[string]*keyedLockEntry)}
+}
+
+func (km *keyedMutex) lock(key string) func() {
+	km.mu.Lock()
+	entry, ok := km.entries[key]
+	if !ok {
+		entry = &keyedLockEntry{}
+		km.entries[key] = entry
+	}
+	entry.refs++
+	km.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		km.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(km.entries, key)
+		}
+		km.mu.Unlock()
+	}
+}
+
+func visitLockKey(noRawat string, status shared.StatusLanjut) string {
+	return fmt.Sprintf("%s|%s", strings.TrimSpace(noRawat), strings.ToLower(strings.TrimSpace(string(status))))
 }
 
 type service struct {
@@ -41,6 +85,8 @@ type service struct {
 	masterService     master.Service
 	eklaimClient      eklaim.Client
 	maxEditJam        int
+	maxEditRalanJam   int
+	visitLocks        *keyedMutex
 	log               *logger.Logger
 }
 
@@ -63,8 +109,17 @@ func NewService(
 		masterService:     masterService,
 		eklaimClient:      eklaimClient,
 		maxEditJam:        maxEditJam,
+		maxEditRalanJam:   24,
+		visitLocks:        newKeyedMutex(),
 		log:               log,
 	}
+}
+
+func (s *service) SetMaxEditRalanJam(jam int) {
+	if jam <= 0 {
+		jam = 24
+	}
+	s.maxEditRalanJam = jam
 }
 
 func (s *service) DaftarDiagnosaProsedur(ctx context.Context, noRawat string, status shared.StatusLanjut) (*DaftarDiagnosaProsedurResponse, error) {
@@ -100,9 +155,24 @@ func (s *service) RiwayatPasien(ctx context.Context, noRekamMedis string, status
 		}, nil
 	}
 
-	listNoRawat := make([]string, len(riwayatKunjungan))
-	for i, k := range riwayatKunjungan {
-		listNoRawat[i] = k.NoRawat
+	seen := make(map[string]struct{}, len(riwayatKunjungan))
+	listNoRawat := make([]string, 0, len(riwayatKunjungan))
+	for _, k := range riwayatKunjungan {
+		nr := strings.TrimSpace(k.NoRawat)
+		if nr == "" {
+			continue
+		}
+		if _, dup := seen[nr]; dup {
+			continue
+		}
+		seen[nr] = struct{}{}
+		listNoRawat = append(listNoRawat, nr)
+	}
+	if len(listNoRawat) == 0 {
+		return &RiwayatPasienResponse{
+			Diagnosa: make([]DiagnosaPasien, 0),
+			Prosedur: make([]ProsedurPasien, 0),
+		}, nil
 	}
 
 	diagnosaList, err := s.repo.GetRiwayatDiagnosaByListNoRawat(ctx, listNoRawat, status)
@@ -137,6 +207,14 @@ func (s *service) TambahDiagnosa(ctx context.Context, kodeDokter, noRawat string
 		return nil, apperror.NewNotFoundError(fmt.Sprintf("Kode ICD-10 '%s' tidak ditemukan", req.Kode))
 	}
 
+	statusPenyakit := req.StatusPenyakit
+	if statusPenyakit == "" {
+		statusPenyakit = s.tentukanStatusPenyakit(ctx, noRawat, req.Kode)
+	}
+
+	unlock := s.visitLocks.lock(visitLockKey(noRawat, status))
+	defer unlock()
+
 	isDup, err := s.repo.CekDuplikasiDiagnosa(ctx, noRawat, req.Kode, status)
 	if err != nil {
 		s.log.Error("Gagal cek duplikasi diagnosa no_rawat '%s', kode '%s': %v", noRawat, req.Kode, err)
@@ -146,24 +224,18 @@ func (s *service) TambahDiagnosa(ctx context.Context, kodeDokter, noRawat string
 		return nil, apperror.NewBusinessError(fmt.Sprintf("Diagnosa dengan kode '%s' sudah diinput", req.Kode))
 	}
 
-	prioritas := 0
-	if req.Prioritas != nil {
-		prioritas = *req.Prioritas
-	} else {
-		maxPrio, err := s.repo.GetMaxPrioritasDiagnosa(ctx, noRawat, status)
-		if err != nil {
-			s.log.Error("Gagal mengambil max prioritas diagnosa: %v", err)
-			return nil, err
-		}
-		if maxPrio >= 127 {
-			return nil, apperror.NewBusinessError("Jumlah urutan prioritas diagnosa telah mencapai batas maksimal (127)")
-		}
-		prioritas = maxPrio + 1
+	countAktif, err := s.repo.CountDiagnosa(ctx, noRawat, status)
+	if err != nil {
+		s.log.Error("Gagal menghitung jumlah diagnosa aktif: %v", err)
+		return nil, err
+	}
+	if countAktif >= 127 {
+		return nil, apperror.NewBusinessError("Jumlah urutan prioritas diagnosa telah mencapai batas maksimal (127)")
 	}
 
-	statusPenyakit := req.StatusPenyakit
-	if statusPenyakit == "" {
-		statusPenyakit = s.tentukanStatusPenyakit(ctx, noRawat, req.Kode, status)
+	prioritas := countAktif + 1
+	if req.Prioritas != nil {
+		prioritas = *req.Prioritas
 	}
 
 	diagnosa := DiagnosaPasien{
@@ -203,6 +275,9 @@ func (s *service) UpdateDiagnosa(ctx context.Context, kodeDokter string, id IdDi
 		return err
 	}
 
+	unlock := s.visitLocks.lock(visitLockKey(id.NoRawat, id.Status))
+	defer unlock()
+
 	err := s.repo.UpdateDiagnosa(ctx, id.NoRawat, id.Kode, id.Status, req.Prioritas, req.StatusPenyakit)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -218,6 +293,9 @@ func (s *service) HapusDiagnosa(ctx context.Context, kodeDokter string, id IdDia
 	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, id.NoRawat, id.Status, "menghapus diagnosa"); err != nil {
 		return err
 	}
+
+	unlock := s.visitLocks.lock(visitLockKey(id.NoRawat, id.Status))
+	defer unlock()
 
 	err := s.repo.HapusDiagnosa(ctx, id.NoRawat, id.Kode, id.Status)
 	if err != nil {
@@ -235,15 +313,18 @@ func (s *service) ReorderDiagnosa(ctx context.Context, kodeDokter, noRawat strin
 		return err
 	}
 
+	unlock := s.visitLocks.lock(visitLockKey(noRawat, status))
+	defer unlock()
+
 	err := s.repo.ReorderDiagnosa(ctx, noRawat, status, req.Items)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return apperror.NewNotFoundError("Salah satu item diagnosa dalam urutan tidak ditemukan")
 		}
 		if errors.Is(err, ErrReorderTidakLengkap) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"items": "Urutan harus mencakup seluruh item diagnosa pada kunjungan ini",
-			}
+			})
 		}
 		if errors.Is(err, ErrReorderBerubahParalel) {
 			return apperror.NewBusinessError("Daftar diagnosa berubah secara bersamaan, silakan muat ulang dan ulangi pengurutan")
@@ -268,6 +349,9 @@ func (s *service) TambahProsedur(ctx context.Context, kodeDokter, noRawat string
 		return nil, apperror.NewNotFoundError(fmt.Sprintf("Kode ICD-9 '%s' tidak ditemukan", req.Kode))
 	}
 
+	unlock := s.visitLocks.lock(visitLockKey(noRawat, status))
+	defer unlock()
+
 	isDup, err := s.repo.CekDuplikasiProsedur(ctx, noRawat, req.Kode, status)
 	if err != nil {
 		s.log.Error("Gagal cek duplikasi prosedur no_rawat '%s', kode '%s': %v", noRawat, req.Kode, err)
@@ -277,19 +361,18 @@ func (s *service) TambahProsedur(ctx context.Context, kodeDokter, noRawat string
 		return nil, apperror.NewBusinessError(fmt.Sprintf("Prosedur dengan kode '%s' sudah diinput", req.Kode))
 	}
 
-	prioritas := 0
+	countAktif, err := s.repo.CountProsedur(ctx, noRawat, status)
+	if err != nil {
+		s.log.Error("Gagal menghitung jumlah prosedur aktif: %v", err)
+		return nil, err
+	}
+	if countAktif >= 127 {
+		return nil, apperror.NewBusinessError("Jumlah urutan prioritas prosedur telah mencapai batas maksimal (127)")
+	}
+
+	prioritas := countAktif + 1
 	if req.Prioritas != nil {
 		prioritas = *req.Prioritas
-	} else {
-		maxPrio, err := s.repo.GetMaxPrioritasProsedur(ctx, noRawat, status)
-		if err != nil {
-			s.log.Error("Gagal mengambil max prioritas prosedur: %v", err)
-			return nil, err
-		}
-		if maxPrio >= 127 {
-			return nil, apperror.NewBusinessError("Jumlah urutan prioritas prosedur telah mencapai batas maksimal (127)")
-		}
-		prioritas = maxPrio + 1
 	}
 
 	prosedur := ProsedurPasien{
@@ -324,9 +407,18 @@ func (s *service) TambahProsedur(ctx context.Context, kodeDokter, noRawat string
 }
 
 func (s *service) UpdateProsedur(ctx context.Context, kodeDokter string, id IdProsedur, req UpdateProsedurRequest) error {
+	if req.Prioritas == nil {
+		return apperror.NewValidationError(map[string]string{
+			"prioritas": "Prioritas wajib diisi",
+		})
+	}
+
 	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, id.NoRawat, id.Status, "mengubah prosedur"); err != nil {
 		return err
 	}
+
+	unlock := s.visitLocks.lock(visitLockKey(id.NoRawat, id.Status))
+	defer unlock()
 
 	err := s.repo.UpdateProsedur(ctx, id.NoRawat, id.Kode, id.Status, *req.Prioritas)
 	if err != nil {
@@ -344,6 +436,9 @@ func (s *service) HapusProsedur(ctx context.Context, kodeDokter string, id IdPro
 		return err
 	}
 
+	unlock := s.visitLocks.lock(visitLockKey(id.NoRawat, id.Status))
+	defer unlock()
+
 	err := s.repo.HapusProsedur(ctx, id.NoRawat, id.Kode, id.Status)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -360,15 +455,18 @@ func (s *service) ReorderProsedur(ctx context.Context, kodeDokter, noRawat strin
 		return err
 	}
 
+	unlock := s.visitLocks.lock(visitLockKey(noRawat, status))
+	defer unlock()
+
 	err := s.repo.ReorderProsedur(ctx, noRawat, status, req.Items)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return apperror.NewNotFoundError("Salah satu item prosedur dalam urutan tidak ditemukan")
 		}
 		if errors.Is(err, ErrReorderTidakLengkap) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"items": "Urutan harus mencakup seluruh item prosedur pada kunjungan ini",
-			}
+			})
 		}
 		if errors.Is(err, ErrReorderBerubahParalel) {
 			return apperror.NewBusinessError("Daftar prosedur berubah secara bersamaan, silakan muat ulang dan ulangi pengurutan")
@@ -379,7 +477,7 @@ func (s *service) ReorderProsedur(ctx context.Context, kodeDokter, noRawat strin
 	return nil
 }
 
-func (s *service) tentukanStatusPenyakit(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) string {
+func (s *service) tentukanStatusPenyakit(ctx context.Context, noRawat, kode string) string {
 	kunjungan, err := s.rawatJalanService.DetailKunjungan(ctx, noRawat, "")
 	if err != nil || kunjungan == nil || kunjungan.NoRekamMedis == "" {
 		return "Baru"
@@ -390,18 +488,32 @@ func (s *service) tentukanStatusPenyakit(ctx context.Context, noRawat, kode stri
 		return "Baru"
 	}
 
+	waktuKunjungan, errCur := shared.ParseWaktu(kunjungan.TanggalRegistrasi, kunjungan.JamRegistrasi)
+	seen := make(map[string]struct{}, len(riwayat))
 	var listPastNoRawat []string
 	for _, r := range riwayat {
-		if r.NoRawat != noRawat {
-			listPastNoRawat = append(listPastNoRawat, r.NoRawat)
+		if r.NoRawat == "" || r.NoRawat == noRawat {
+			continue
 		}
+		if _, dup := seen[r.NoRawat]; dup {
+			continue
+		}
+		if errCur == nil && r.TanggalRegistrasi != "" {
+			if waktuR, errR := shared.ParseWaktu(r.TanggalRegistrasi, r.JamRegistrasi); errR == nil {
+				if waktuR.After(waktuKunjungan) || (waktuR.Equal(waktuKunjungan) && r.NoRawat >= noRawat) {
+					continue
+				}
+			}
+		}
+		seen[r.NoRawat] = struct{}{}
+		listPastNoRawat = append(listPastNoRawat, r.NoRawat)
 	}
 
 	if len(listPastNoRawat) == 0 {
 		return "Baru"
 	}
 
-	exists, err := s.repo.CekRiwayatPenyakit(ctx, listPastNoRawat, kode, status)
+	exists, err := s.repo.CekRiwayatPenyakit(ctx, listPastNoRawat, kode)
 	if err != nil || !exists {
 		return "Baru"
 	}
@@ -409,6 +521,10 @@ func (s *service) tentukanStatusPenyakit(ctx context.Context, noRawat, kode stri
 }
 
 func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
 	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
 		return nil
 	}
@@ -423,6 +539,27 @@ func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDok
 	if !authorized {
 		return apperror.NewForbiddenError(
 			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiAksesDokterRanap(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	allowed, err := s.rawatInapService.CekAksesKunjunganRanap(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan rawat inap no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !allowed {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan rawat inap pasien ini", deskripsiAksi),
 		)
 	}
 	return nil
@@ -450,7 +587,11 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter, n
 		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, diagnosa/prosedur tidak dapat %s", aksi))
 	}
 
-	if strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatJalan)) {
+	if strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatInap)) {
+		if err := s.validasiAksesDokterRanap(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, aksi); err != nil {
+			return err
+		}
+	} else {
 		if err := s.validasiAksesDokterRalan(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, aksi); err != nil {
 			return err
 		}
@@ -510,11 +651,11 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter, n
 		return apperror.NewBusinessError("Pasien belum terdaftar di kamar inap, gunakan status 'ralan'")
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
 	if time.Now().After(batasWaktu) {
 		return apperror.NewForbiddenError(
-			fmt.Sprintf("Data diagnosa/prosedur tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditJam),
-			fmt.Sprintf("Kunjungan no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
+			fmt.Sprintf("Data diagnosa/prosedur tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditRalanJam),
+			fmt.Sprintf("Kunjungan no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
 		)
 	}
 
@@ -533,7 +674,8 @@ func (s *service) SimulasiEklaim(ctx context.Context, kodeDokter, noRawat string
 	}
 
 	if s.eklaimClient == nil {
-		return nil, apperror.NewBusinessError("Layanan integrasi E-Klaim tidak tersedia")
+		s.log.Error("Layanan integrasi E-Klaim belum dikonfigurasi saat simulasi no_rawat '%s'", cleanNoRawat)
+		return nil, errors.New("layanan integrasi E-Klaim tidak tersedia")
 	}
 
 	kunjungan, err := s.rawatJalanService.DetailKunjungan(ctx, cleanNoRawat, "")
@@ -552,17 +694,20 @@ func (s *service) SimulasiEklaim(ctx context.Context, kodeDokter, noRawat string
 		statusLanjut = kunjungan.StatusLanjut
 	}
 	isRanap := strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatInap))
+	isAktifRanap := true
 	if isRanap {
-		if !strings.EqualFold(string(kunjungan.StatusLanjut), string(shared.StatusLanjutRawatInap)) {
-			_, hasRecordKamar, err := s.rawatInapService.CekStatusKamarInap(ctx, cleanNoRawat)
-			if err != nil {
-				s.log.Error("Gagal cek status kamar inap untuk simulasi E-Klaim no_rawat '%s': %v", cleanNoRawat, err)
-				return nil, err
-			}
-			if !hasRecordKamar {
-				return nil, apperror.NewBusinessError("Pasien belum terdaftar di kamar inap, gunakan status 'ralan'")
-			}
+		if err := s.validasiAksesDokterRanap(ctx, cleanNoRawat, cleanDokter, kunjungan.KodeDokterAsal, "menjalankan simulasi E-Klaim"); err != nil {
+			return nil, err
 		}
+		aktif, hasRecordKamar, err := s.rawatInapService.CekStatusKamarInap(ctx, cleanNoRawat)
+		if err != nil {
+			s.log.Error("Gagal cek status kamar inap untuk simulasi E-Klaim no_rawat '%s': %v", cleanNoRawat, err)
+			return nil, err
+		}
+		if !strings.EqualFold(string(kunjungan.StatusLanjut), string(shared.StatusLanjutRawatInap)) && !hasRecordKamar {
+			return nil, apperror.NewBusinessError("Pasien belum terdaftar di kamar inap, gunakan status 'ralan'")
+		}
+		isAktifRanap = aktif
 	} else {
 		if err := s.validasiAksesDokterRalan(ctx, cleanNoRawat, cleanDokter, kunjungan.KodeDokterAsal, "menjalankan simulasi E-Klaim"); err != nil {
 			return nil, err
@@ -629,6 +774,14 @@ func (s *service) SimulasiEklaim(ctx context.Context, kodeDokter, noRawat string
 	tglPulang := tglMasuk
 	if isRanap {
 		tglPulang = today
+		if !isAktifRanap {
+			if tglKeluar, _, err := s.rawatInapService.GetWaktuKeluarTerakhir(ctx, cleanNoRawat); err == nil {
+				tglKeluar = strings.TrimSpace(tglKeluar)
+				if tglKeluar != "" && tglKeluar != "0000-00-00" {
+					tglPulang = tglKeluar
+				}
+			}
+		}
 		if tglPulang < tglMasuk {
 			tglPulang = tglMasuk
 		}
@@ -659,12 +812,12 @@ func (s *service) SimulasiEklaim(ctx context.Context, kodeDokter, noRawat string
 		s.log.Error("Gagal menjalankan simulasi grouper E-Klaim no_rawat '%s': %v", cleanNoRawat, err)
 		var upstreamErr *eklaim.UpstreamError
 		if errors.As(err, &upstreamErr) {
-			if msg := strings.TrimSpace(upstreamErr.Message); msg != "" {
+			if msg := sanitizeEklaimUpstreamMessage(upstreamErr.Message); msg != "" {
 				return nil, apperror.NewBusinessError(fmt.Sprintf("Simulasi E-Klaim ditolak: %s", msg))
 			}
 			return nil, apperror.NewBusinessError("Simulasi E-Klaim ditolak oleh layanan E-Klaim")
 		}
-		return nil, apperror.NewBusinessError("Gagal terhubung ke layanan E-Klaim, silakan coba beberapa saat lagi")
+		return nil, fmt.Errorf("gagal terhubung ke layanan E-Klaim: %w", err)
 	}
 
 	var specialCMGResp []SpecialCMGResponse
@@ -701,4 +854,73 @@ func generateSimulasiSEP(noRawat string) string {
 		return fmt.Sprintf("SIM-%s-%06x", cleanNoRawatAlnum, time.Now().UnixNano()&0xffffff)
 	}
 	return fmt.Sprintf("SIM-%s-%s", cleanNoRawatAlnum, hex.EncodeToString(randBytes[:]))
+}
+
+const maxEklaimUpstreamMessageRunes = 200
+
+var (
+	eklaimURLPattern      = regexp.MustCompile(`(?i)\b(?:https?|wss?|ftp|tcp|mysql)://\S*`)
+	eklaimIPv4Pattern     = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	eklaimHTMLTagPattern  = regexp.MustCompile(`<[/!]?[a-zA-Z][^>]*>`)
+	eklaimFilePathPattern = regexp.MustCompile(`(?i)(?:/(?:var|usr|etc|home|opt|srv|tmp)/|[a-z]:\\|\.(?:php|go|java|py|rb|js|ts):\d+)`)
+)
+
+var eklaimTechnicalKeywords = []string{
+	"stack trace",
+	"traceback",
+	"goroutine ",
+	"fatal error",
+	"parse error",
+	"uncaught ",
+	"exception",
+	"sqlstate",
+	"pdoexception",
+	"mysqli",
+	"syntax error",
+	"dial tcp",
+	"connection refused",
+	"segmentation fault",
+	"panic:",
+	" on line ",
+	"#0 ",
+}
+
+func sanitizeEklaimUpstreamMessage(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, trimmed)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if cleaned == "" {
+		return ""
+	}
+
+	lower := strings.ToLower(cleaned)
+	for _, kw := range eklaimTechnicalKeywords {
+		if strings.Contains(lower, kw) {
+			return ""
+		}
+	}
+	if eklaimURLPattern.MatchString(cleaned) ||
+		eklaimIPv4Pattern.MatchString(cleaned) ||
+		eklaimHTMLTagPattern.MatchString(cleaned) ||
+		eklaimFilePathPattern.MatchString(cleaned) {
+		return ""
+	}
+
+	runes := []rune(cleaned)
+	if len(runes) > maxEklaimUpstreamMessageRunes {
+		return strings.TrimSpace(string(runes[:maxEklaimUpstreamMessageRunes-3])) + "..."
+	}
+	return cleaned
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,11 +156,20 @@ func (m *mockRepository) HapusResumePasienRanap(ctx context.Context, noRawat str
 
 type mockRawatJalanService struct {
 	rawatjalan.Service
-	tglReg string
-	jamReg string
-	stts   string
-	exists bool
-	err    error
+	tglReg     string
+	jamReg     string
+	stts       string
+	kodeDokter string
+	exists     bool
+	err        error
+	cekAksesFn func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
+	if m.cekAksesFn != nil {
+		return m.cekAksesFn(ctx, noRawat, kodeDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat string) (string, string, bool, error) {
@@ -183,6 +193,7 @@ func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat s
 	return &rawatjalan.InfoRegistrasiPasien{
 		TanggalRegistrasi: m.tglReg,
 		JamRegistrasi:     m.jamReg,
+		KodeDokter:        m.kodeDokter,
 		StatusPemeriksaan: stts,
 	}, nil
 }
@@ -195,6 +206,7 @@ type mockRawatInapService struct {
 	jamKeluar      string
 	err            error
 	waktuKeluarErr error
+	cekAksesFn     func(ctx context.Context, noRawat, kodeDokter string) (bool, error)
 }
 
 func (m *mockRawatInapService) CekStatusKamarInap(ctx context.Context, noRawat string) (bool, bool, error) {
@@ -202,6 +214,13 @@ func (m *mockRawatInapService) CekStatusKamarInap(ctx context.Context, noRawat s
 		return false, false, m.err
 	}
 	return m.isAktifRanap, m.hasRecordKamar, nil
+}
+
+func (m *mockRawatInapService) CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+	if m.cekAksesFn != nil {
+		return m.cekAksesFn(ctx, noRawat, kodeDokter)
+	}
+	return true, nil
 }
 
 func (m *mockRawatInapService) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (string, string, error) {
@@ -1095,4 +1114,195 @@ func TestService_SimpanResumePasien_RejectsBatalVisit(t *testing.T) {
 	if !errors.As(err, &bizErr) {
 		t.Fatalf("expected *apperror.BusinessError on Batal visit, got %T (%v)", err, err)
 	}
+}
+
+func TestService_ResumePasien_Batch3Fixes(t *testing.T) {
+	now := time.Now()
+	validRalanReq := resumepasien.SimpanResumePasienRalanRequest{
+		NoRawat: "2026/09/07/000020",
+		DataResumePasienRalan: resumepasien.DataResumePasienRalan{
+			KeluhanUtama:  "Batuk",
+			DiagnosaUtama: "ISPA",
+			KeadaanPulang: resumepasien.KeadaanPulangHidup,
+		},
+	}
+
+	t.Run("Resume Ralan > 24 jam (26 jam) ditolak default, bisa diubah via SetMaxEditRalanJam", func(t *testing.T) {
+		reg26h := now.Add(-26 * time.Hour)
+		rj := &mockRawatJalanService{
+			tglReg: reg26h.Format("2006-01-02"),
+			jamReg: reg26h.Format("15:04:05"),
+			exists: true,
+		}
+		svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{})
+
+		_, err := svc.SimpanResumePasienRalan(context.Background(), "2026/09/07/000020", "DR01", validRalanReq)
+		var fErr *apperror.ForbiddenError
+		if !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for resume ralan > 24h, got %v", err)
+		}
+
+		svc.SetMaxEditRalanJam(30)
+		if _, err := svc.SimpanResumePasienRalan(context.Background(), "2026/09/07/000020", "DR01", validRalanReq); err != nil {
+			t.Fatalf("expected allowed after SetMaxEditRalanJam(30), got %v", err)
+		}
+	})
+
+	t.Run("SimpanResumePasienRalan menolak 403 bila bukan DPJP/konsulen dan mengizinkan konsulen", func(t *testing.T) {
+		rj := &mockRawatJalanService{
+			tglReg:     now.Format("2006-01-02"),
+			jamReg:     now.Format("15:04:05"),
+			kodeDokter: "DR_DPJP",
+			exists:     true,
+			cekAksesFn: func(ctx context.Context, noRawat, kodeDokter string) (bool, bool, error) {
+				return true, kodeDokter == "DR_KONSUL", nil
+			},
+		}
+		svc := setupTestService(&mockRepository{}, rj, &mockRawatInapService{})
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.SimpanResumePasienRalan(context.Background(), "2026/09/07/000020", "DR_LAIN", validRalanReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError for unauthorized doctor, got %v", err)
+		}
+		if _, err := svc.SimpanResumePasienRalan(context.Background(), "2026/09/07/000020", "DR_KONSUL", validRalanReq); err != nil {
+			t.Fatalf("expected consultant doctor allowed, got %v", err)
+		}
+	})
+
+	t.Run("Pesan error kepemilikan memakai grammar pasif diubah/dihapus", func(t *testing.T) {
+		repo := &mockRepository{
+			detailData:      &resumepasien.ResumePasienRalan{NoRawat: "2026/09/07/000020", KodeDokter: "DR01"},
+			detailRanapData: &resumepasien.ResumePasienRanap{NoRawat: "2026/09/07/000020", KodeDokter: "DR01"},
+		}
+		svc := setupTestService(repo, &mockRawatJalanService{}, &mockRawatInapService{})
+
+		_, errUpdRalan := svc.UpdateResumePasienRalan(context.Background(), "DR99", "2026/09/07/000020", resumepasien.UpdateResumePasienRalanRequest{})
+		if errUpdRalan == nil || !strings.Contains(errUpdRalan.Error(), "tidak dapat diubah") {
+			t.Fatalf("expected passive grammar 'tidak dapat diubah', got %v", errUpdRalan)
+		}
+		errDelRalan := svc.HapusResumePasienRalan(context.Background(), "DR99", "2026/09/07/000020")
+		if errDelRalan == nil || !strings.Contains(errDelRalan.Error(), "tidak dapat dihapus") {
+			t.Fatalf("expected passive grammar 'tidak dapat dihapus', got %v", errDelRalan)
+		}
+		_, errUpdRanap := svc.UpdateResumePasienRanap(context.Background(), "DR99", "2026/09/07/000020", resumepasien.UpdateResumePasienRanapRequest{})
+		if errUpdRanap == nil || !strings.Contains(errUpdRanap.Error(), "tidak dapat diubah") {
+			t.Fatalf("expected passive grammar 'tidak dapat diubah', got %v", errUpdRanap)
+		}
+		errDelRanap := svc.HapusResumePasienRanap(context.Background(), "DR99", "2026/09/07/000020")
+		if errDelRanap == nil || !strings.Contains(errDelRanap.Error(), "tidak dapat dihapus") {
+			t.Fatalf("expected passive grammar 'tidak dapat dihapus', got %v", errDelRanap)
+		}
+	})
+}
+
+func TestService_ResumePasien_Round1C_Otorisasi(t *testing.T) {
+	now := time.Now()
+	noRawat := "2026/09/07/000030"
+
+	t.Run("UpdateResumePasienRalan dan HapusResumePasienRalan menolak konsulen yang rujukannya sudah dicabut (403)", func(t *testing.T) {
+		repo := &mockRepository{
+			detailData: &resumepasien.ResumePasienRalan{NoRawat: noRawat, KodeDokter: "DR_KONSUL"},
+		}
+		ralanSvc := &mockRawatJalanService{
+			tglReg:     now.Format("2006-01-02"),
+			jamReg:     now.Format("15:04:05"),
+			kodeDokter: "DR_DPJP",
+			exists:     true,
+			cekAksesFn: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+		svc := setupTestService(repo, ralanSvc, &mockRawatInapService{})
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.UpdateResumePasienRalan(context.Background(), "DR_KONSUL", noRawat, resumepasien.UpdateResumePasienRalanRequest{
+			DataResumePasienRalan: resumepasien.DataResumePasienRalan{KeluhanUtama: "Batuk", DiagnosaUtama: "ISPA"},
+		}); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError on UpdateResumePasienRalan for revoked consultant, got %T (%v)", err, err)
+		}
+
+		fErr = nil
+		if err := svc.HapusResumePasienRalan(context.Background(), "DR_KONSUL", noRawat); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError on HapusResumePasienRalan for revoked consultant, got %T (%v)", err, err)
+		}
+
+		// Bila rujukan masih aktif, konsulen diizinkan mengubah dan menghapus resume miliknya
+		ralanSvc.cekAksesFn = func(ctx context.Context, nr, kd string) (bool, bool, error) {
+			return true, kd == "DR_KONSUL", nil
+		}
+		if _, err := svc.UpdateResumePasienRalan(context.Background(), "DR_KONSUL", noRawat, resumepasien.UpdateResumePasienRalanRequest{
+			DataResumePasienRalan: resumepasien.DataResumePasienRalan{KeluhanUtama: "Batuk", DiagnosaUtama: "ISPA"},
+		}); err != nil {
+			t.Fatalf("expected active consultant allowed to update own Ralan resume, got %v", err)
+		}
+		if err := svc.HapusResumePasienRalan(context.Background(), "DR_KONSUL", noRawat); err != nil {
+			t.Fatalf("expected active consultant allowed to delete own Ralan resume, got %v", err)
+		}
+	})
+
+	t.Run("Simpan/Update/Hapus ResumePasienRanap menolak 403 bila bukan DPJP Ranap/registrasi dan mengizinkan DPJP Ranap & dokter registrasi", func(t *testing.T) {
+		simpanReq := resumepasien.SimpanResumePasienRanapRequest{
+			NoRawat: noRawat,
+			DataResumePasienRanap: resumepasien.DataResumePasienRanap{
+				KeluhanUtama:  "Sesak",
+				DiagnosaUtama: "Pneumonia",
+				CaraKeluar:    resumepasien.CaraKeluarAtasIzinDokter,
+				KeadaanPulang: resumepasien.KeadaanPulangMembaik,
+				Dilanjutkan:   resumepasien.DilanjutkanKembaliKeRS,
+			},
+		}
+		updateReq := resumepasien.UpdateResumePasienRanapRequest{
+			DataResumePasienRanap: simpanReq.DataResumePasienRanap,
+		}
+
+		ralanSvc := &mockRawatJalanService{
+			tglReg:     now.Format("2006-01-02"),
+			jamReg:     now.Format("15:04:05"),
+			kodeDokter: "DR_REG",
+			exists:     true,
+		}
+		ranapSvc := &mockRawatInapService{
+			isAktifRanap:   true,
+			hasRecordKamar: true,
+			cekAksesFn: func(ctx context.Context, nr, kd string) (bool, error) {
+				return kd == "DR_DPJP", nil
+			},
+		}
+
+		repo := &mockRepository{
+			detailRanapData: &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR_LAIN"},
+		}
+		svc := setupTestService(repo, ralanSvc, ranapSvc)
+
+		var fErr *apperror.ForbiddenError
+		if _, err := svc.SimpanResumePasienRanap(context.Background(), noRawat, "DR_LAIN", simpanReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError on SimpanResumePasienRanap for unauthorized doctor, got %T (%v)", err, err)
+		}
+		fErr = nil
+		if _, err := svc.UpdateResumePasienRanap(context.Background(), "DR_LAIN", noRawat, updateReq); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError on UpdateResumePasienRanap for removed DPJP, got %T (%v)", err, err)
+		}
+		fErr = nil
+		if err := svc.HapusResumePasienRanap(context.Background(), "DR_LAIN", noRawat); !errors.As(err, &fErr) {
+			t.Fatalf("expected ForbiddenError on HapusResumePasienRanap for removed DPJP, got %T (%v)", err, err)
+		}
+
+		// DPJP Ranap diizinkan
+		repo.detailRanapData = &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR_DPJP"}
+		if _, err := svc.SimpanResumePasienRanap(context.Background(), noRawat, "DR_DPJP", simpanReq); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on SimpanResumePasienRanap, got %v", err)
+		}
+		if _, err := svc.UpdateResumePasienRanap(context.Background(), "DR_DPJP", noRawat, updateReq); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on UpdateResumePasienRanap, got %v", err)
+		}
+		if err := svc.HapusResumePasienRanap(context.Background(), "DR_DPJP", noRawat); err != nil {
+			t.Fatalf("expected DPJP Ranap allowed on HapusResumePasienRanap, got %v", err)
+		}
+
+		// Dokter registrasi diizinkan
+		repo.detailRanapData = &resumepasien.ResumePasienRanap{NoRawat: noRawat, KodeDokter: "DR_REG"}
+		if _, err := svc.SimpanResumePasienRanap(context.Background(), noRawat, "DR_REG", simpanReq); err != nil {
+			t.Fatalf("expected registration doctor allowed on SimpanResumePasienRanap, got %v", err)
+		}
+	})
 }

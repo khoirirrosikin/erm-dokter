@@ -1,6 +1,7 @@
 package penilaianmedis
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -75,6 +76,22 @@ func (s StatusFisik) IsValid() bool {
 	}
 }
 
+type Kontraksi string
+
+const (
+	KontraksiAda   Kontraksi = "Ada"
+	KontraksiTidak Kontraksi = "Tidak"
+)
+
+func (k Kontraksi) IsValid() bool {
+	switch k {
+	case KontraksiAda, KontraksiTidak:
+		return true
+	default:
+		return false
+	}
+}
+
 type OpsiReferensi struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
@@ -114,11 +131,19 @@ func DaftarOpsiStatusFisik() []OpsiReferensi {
 	}
 }
 
+func DaftarOpsiKontraksi() []OpsiReferensi {
+	return []OpsiReferensi{
+		{Value: string(KontraksiAda), Label: "Ada"},
+		{Value: string(KontraksiTidak), Label: "Tidak"},
+	}
+}
+
 type ReferensiPenilaianMedis struct {
 	Anamnesis   []OpsiReferensi `json:"anamnesis"`
 	Keadaan     []OpsiReferensi `json:"keadaan"`
 	Kesadaran   []OpsiReferensi `json:"kesadaran"`
 	StatusFisik []OpsiReferensi `json:"status_fisik"`
+	Kontraksi   []OpsiReferensi `json:"kontraksi"`
 }
 
 func GetReferensiPenilaianMedis() ReferensiPenilaianMedis {
@@ -127,6 +152,7 @@ func GetReferensiPenilaianMedis() ReferensiPenilaianMedis {
 		Keadaan:     DaftarOpsiKeadaan(),
 		Kesadaran:   DaftarOpsiKesadaran(),
 		StatusFisik: DaftarOpsiStatusFisik(),
+		Kontraksi:   DaftarOpsiKontraksi(),
 	}
 }
 
@@ -135,7 +161,7 @@ func validateSuhuTubuh(suhuStr string) string {
 		return "Suhu tubuh maksimal 5 karakter (36.5)"
 	}
 	suhu, err := strconv.ParseFloat(suhuStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(suhu) || math.IsInf(suhu, 0) {
 		return "Suhu tubuh harus berupa angka (36.5)"
 	}
 	if suhu < 25.0 || suhu > 45.0 {
@@ -204,7 +230,7 @@ func validateTinggiBadan(tbStr string) string {
 		return "Tinggi badan maksimal 5 karakter"
 	}
 	tb, err := strconv.ParseFloat(tbStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(tb) || math.IsInf(tb, 0) {
 		return "Tinggi badan harus berupa angka (170)"
 	}
 	if tb < 20.0 || tb > 250.0 {
@@ -218,7 +244,7 @@ func validateBeratBadan(bbStr string) string {
 		return "Berat badan maksimal 5 karakter"
 	}
 	bb, err := strconv.ParseFloat(bbStr, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(bb) || math.IsInf(bb, 0) {
 		return "Berat badan harus berupa angka (65)"
 	}
 	if bb < 0.5 || bb > 500.0 {

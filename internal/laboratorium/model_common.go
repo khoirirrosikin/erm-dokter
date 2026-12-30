@@ -1,12 +1,20 @@
 package laboratorium
 
 import (
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/berkasdigital"
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
+)
+
+const (
+	MaxPemeriksaanLabPerRequest   = 200
+	MaxTemplateLabPerItem         = 200
+	MaxTotalTemplateLabPerRequest = 200
 )
 
 type PermintaanLabHeader struct {
@@ -16,10 +24,10 @@ type PermintaanLabHeader struct {
 	NoRawat           string `json:"no_rawat"`
 	TanggalPermintaan string `json:"tanggal_permintaan"`
 	JamPermintaan     string `json:"jam_permintaan"`
-	TanggalSampel     string `json:"tanggal_sampel,omitempty"`
-	JamSampel         string `json:"jam_sampel,omitempty"`
-	TanggalHasil      string `json:"tanggal_hasil,omitempty"`
-	JamHasil          string `json:"jam_hasil,omitempty"`
+	TanggalSampel     string `json:"tanggal_sampel"`
+	JamSampel         string `json:"jam_sampel"`
+	TanggalHasil      string `json:"tanggal_hasil"`
+	JamHasil          string `json:"jam_hasil"`
 	KodeDokterPerujuk string `json:"kode_dokter_perujuk"`
 	NamaDokterPerujuk string `json:"nama_dokter_perujuk"`
 	Status            string `json:"status"`
@@ -76,7 +84,7 @@ func (h *PermintaanLabHeaderRequest) Sanitize() {
 	}
 }
 
-func (h PermintaanLabHeaderRequest) Validate(errs apperror.ValidationError) {
+func (h PermintaanLabHeaderRequest) Validate(errs map[string]string) {
 	if h.NoRawat == "" {
 		errs["no_rawat"] = "Nomor rawat wajib diisi"
 	}
@@ -110,10 +118,10 @@ func (h PermintaanLabHeaderRequest) Validate(errs apperror.ValidationError) {
 
 	if h.DiagnosaKlinis == "" {
 		errs["diagnosa_klinis"] = "Diagnosa / indikasi klinis wajib diisi"
-	} else if len(h.DiagnosaKlinis) > 80 {
+	} else if utf8.RuneCountInString(h.DiagnosaKlinis) > 80 {
 		errs["diagnosa_klinis"] = "Diagnosa klinis maksimal 80 karakter"
 	}
-	if len(h.InformasiTambahan) > 60 {
+	if utf8.RuneCountInString(h.InformasiTambahan) > 60 {
 		errs["informasi_tambahan"] = "Informasi tambahan maksimal 60 karakter"
 	}
 }
@@ -169,18 +177,30 @@ func (f *FilterRiwayatLab) Sanitize() {
 }
 
 func (f FilterRiwayatLab) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := int64(f.Page - 1)
+	l := int64(f.Limit)
+	if p > math.MaxInt64/l {
+		return math.MaxInt
+	}
+	offset := p * l
+	if offset > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(offset)
 }
 
-func (f FilterRiwayatLab) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterRiwayatLab) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if f.Tanggal != "" {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

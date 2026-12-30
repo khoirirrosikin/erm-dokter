@@ -26,6 +26,8 @@ type Config struct {
 	EncryptionKey               string
 	CORSOrigin                  string
 	MaxEditRekamMedisJam        int
+	MaxEditRekamMedisRalanJam   int
+	MaxEditRekamMedisRanapJam   int
 	KodePenjaminKunciBayar      []string
 	KodeDepoFarmasi             []string
 	URLBerkasDigital            string
@@ -61,6 +63,18 @@ func Load() *Config {
 	maxEditJam, _ := strconv.Atoi(getEnvOrDefault("MAX_EDIT_REKAM_MEDIS_JAM", "48"))
 	if maxEditJam <= 0 {
 		maxEditJam = 48
+	}
+
+	maxEditRalanJam, _ := strconv.Atoi(getEnvOrDefault("MAX_EDIT_REKAM_MEDIS_RALAN_JAM", "24"))
+	if maxEditRalanJam <= 0 {
+		maxEditRalanJam = 24
+	}
+
+	maxEditRanapJam := maxEditJam
+	if envRanap := strings.TrimSpace(os.Getenv("MAX_EDIT_REKAM_MEDIS_RANAP_JAM")); envRanap != "" {
+		if parsed, err := strconv.Atoi(envRanap); err == nil && parsed > 0 {
+			maxEditRanapJam = parsed
+		}
 	}
 
 	loginRateLimitEnabled := true
@@ -114,7 +128,7 @@ func Load() *Config {
 
 	cfg := &Config{
 		AppEnv:                      getEnvOrDefault("APP_ENV", "development"),
-		AppPort:                     getEnvOrDefault("APP_PORT", "8080"),
+		AppPort:                     getEnvOrDefault("APP_PORT", "8082"),
 		AppName:                     getEnvOrDefault("APP_NAME", "erm-dokter"),
 		DBHost:                      os.Getenv("DB_HOST"),
 		DBPort:                      getEnvOrDefault("DB_PORT", "3306"),
@@ -127,6 +141,8 @@ func Load() *Config {
 		EncryptionKey:               os.Getenv("ENCRYPTION_KEY"),
 		CORSOrigin:                  getEnvOrDefault("CORS_ORIGIN", "*"),
 		MaxEditRekamMedisJam:        maxEditJam,
+		MaxEditRekamMedisRalanJam:   maxEditRalanJam,
+		MaxEditRekamMedisRanapJam:   maxEditRanapJam,
 		KodePenjaminKunciBayar:      kodePenjaminKunciBayar,
 		KodeDepoFarmasi:             parseKodeSlice("KODE_DEPO_FARMASI"),
 		URLBerkasDigital:            os.Getenv("URL_BERKAS_DIGITAL"),

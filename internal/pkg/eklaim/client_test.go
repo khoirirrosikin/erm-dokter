@@ -214,7 +214,7 @@ func TestClient_SimulasiGrouper_GrouperError(t *testing.T) {
 	}
 }
 
-func TestClient_SimulasiGrouper_DecimalTariffAndCaraPulangAndDuplicateSEP(t *testing.T) {
+func TestClient_SimulasiGrouper_DecimalTariffAndCaraPulang(t *testing.T) {
 	var capturedDischargeStatus float64
 
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -232,8 +232,8 @@ func TestClient_SimulasiGrouper_DecimalTariffAndCaraPulangAndDuplicateSEP(t *tes
 		case "new_claim":
 			respMap = map[string]any{
 				"metadata": map[string]any{
-					"code":    400,
-					"message": "Duplikasi nomor SEP",
+					"code":    "200",
+					"message": "Berhasil",
 				},
 			}
 		case "set_claim_data":
@@ -298,6 +298,89 @@ func TestClient_SimulasiGrouper_DecimalTariffAndCaraPulangAndDuplicateSEP(t *tes
 	}
 }
 
+func TestClient_SimulasiGrouper_NewClaimRejectedBeforeDeleteClaim(t *testing.T) {
+	var calledMethods []string
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		defer r.Body.Close()
+		decrypted, _ := eklaim.Decrypt(string(body), testKeyHex)
+
+		var reqMap map[string]any
+		_ = json.Unmarshal(decrypted, &reqMap)
+		metadata, _ := reqMap["metadata"].(map[string]any)
+		method, _ := metadata["method"].(string)
+		calledMethods = append(calledMethods, method)
+
+		respMap := map[string]any{
+			"metadata": map[string]any{
+				"code":    400,
+				"message": "Duplikasi nomor SEP",
+			},
+		}
+		respBytes, _ := json.Marshal(respMap)
+		encryptedResp, _ := eklaim.Encrypt(respBytes, testKeyHex)
+		_, _ = w.Write([]byte(encryptedResp))
+	}))
+	defer mockServer.Close()
+
+	client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+	_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+		NomorSEP: "SIM-DUP-01",
+		Diagnosa: []string{"I21.9"},
+	})
+	if err == nil {
+		t.Fatal("expected UpstreamError when new_claim fails")
+	}
+	var upstreamErr *eklaim.UpstreamError
+	if !errors.As(err, &upstreamErr) || upstreamErr.Method != "new_claim" {
+		t.Fatalf("expected UpstreamError for new_claim, got %T (%v)", err, err)
+	}
+	if len(calledMethods) != 1 || calledMethods[0] != "new_claim" {
+		t.Fatalf("expected ONLY new_claim to be called (no delete_claim), got %v", calledMethods)
+	}
+}
+
+func TestClient_SimulasiGrouper_RejectsErrorMessageContainingSubstringOK(t *testing.T) {
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		defer r.Body.Close()
+		decrypted, _ := eklaim.Decrypt(string(body), testKeyHex)
+
+		var reqMap map[string]any
+		_ = json.Unmarshal(decrypted, &reqMap)
+		metadata, _ := reqMap["metadata"].(map[string]any)
+		method, _ := metadata["method"].(string)
+
+		var respMap map[string]any
+		if method == "set_claim_data" {
+			respMap = map[string]any{
+				"metadata": map[string]any{
+					"code":    400,
+					"message": "Nama dokter atau token tidak valid",
+				},
+			}
+		} else {
+			respMap = map[string]any{
+				"metadata": map[string]any{"code": 200, "message": " ok "},
+			}
+		}
+		respBytes, _ := json.Marshal(respMap)
+		encryptedResp, _ := eklaim.Encrypt(respBytes, testKeyHex)
+		_, _ = w.Write([]byte(encryptedResp))
+	}))
+	defer mockServer.Close()
+
+	client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+	_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+		NomorSEP: "SIM-SUBSTR-01",
+		Diagnosa: []string{"I10"},
+	})
+	var upstreamErr *eklaim.UpstreamError
+	if !errors.As(err, &upstreamErr) || upstreamErr.Method != "set_claim_data" {
+		t.Fatalf("expected UpstreamError for set_claim_data even though message contains 'ok' in 'dokter'/'token', got %v", err)
+	}
+}
+
 func TestClient_SimulasiGrouper_NewClaimNetworkErrorExitsEarly(t *testing.T) {
 	var callCount atomic.Int32
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,4 +425,140 @@ func TestClient_SimulasiGrouper_RejectsOversizedResponse(t *testing.T) {
 	if !strings.Contains(err.Error(), "melebihi batas") {
 		t.Errorf("expected error mentioning size limit, got: %v", err)
 	}
+}
+
+func TestClient_SimulasiGrouper_RejectsNon200CodeEvenWhenMessageIsOK(t *testing.T) {
+	cases := []struct {
+		name string
+		code any
+	}{
+		{name: "numeric 400 with message Ok", code: 400},
+		{name: "string 500 with message Ok", code: "500"},
+		{name: "bool code with message Ok", code: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				respBytes, _ := json.Marshal(map[string]any{
+					"metadata": map[string]any{
+						"code":    tc.code,
+						"message": "Ok",
+					},
+				})
+				encryptedResp, _ := eklaim.Encrypt(respBytes, testKeyHex)
+				_, _ = w.Write([]byte(encryptedResp))
+			}))
+			defer mockServer.Close()
+
+			client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+			_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+				NomorSEP: "SIM-NON200-01",
+				Diagnosa: []string{"I10"},
+			})
+			var upstreamErr *eklaim.UpstreamError
+			if !errors.As(err, &upstreamErr) || upstreamErr.Method != "new_claim" {
+				t.Fatalf("expected UpstreamError for non-200 code %v with message 'Ok', got %T (%v)", tc.code, err, err)
+			}
+		})
+	}
+}
+
+func TestClient_SimulasiGrouper_PlaintextFallbackSecurity(t *testing.T) {
+	t.Run("Rejects forged plaintext 200 OK response with crypto error", func(t *testing.T) {
+		mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"metadata":{"code":200,"message":"Ok"},"response_inacbg":{"cbg":{"code":"I-4-17-I","description":"Forged"},"tariff":"9999999"}}`))
+		}))
+		defer mockServer.Close()
+
+		client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+		res, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+			NomorSEP: "SIM-FORGED-01",
+			Diagnosa: []string{"I10"},
+		})
+		if err == nil || res != nil {
+			t.Fatalf("expected decryption error for plaintext 200 OK, got res=%+v err=%v", res, err)
+		}
+		var upstreamErr *eklaim.UpstreamError
+		if errors.As(err, &upstreamErr) {
+			t.Fatalf("plaintext 200 OK must return crypto error, not UpstreamError: %+v", upstreamErr)
+		}
+		if !strings.Contains(err.Error(), "gagal mendekripsi respons E-Klaim") {
+			t.Errorf("expected decryption error message, got: %v", err)
+		}
+	})
+
+	t.Run("Rejects forged plaintext nil-code Ok response with crypto error", func(t *testing.T) {
+		mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"metadata":{"message":"Ok"}}`))
+		}))
+		defer mockServer.Close()
+
+		client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+		_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+			NomorSEP: "SIM-FORGED-02",
+			Diagnosa: []string{"I10"},
+		})
+		if err == nil {
+			t.Fatal("expected decryption error for plaintext message=Ok")
+		}
+		var upstreamErr *eklaim.UpstreamError
+		if errors.As(err, &upstreamErr) {
+			t.Fatalf("plaintext message=Ok must return crypto error, not UpstreamError: %+v", upstreamErr)
+		}
+	})
+
+	t.Run("Allows plaintext non-OK error fallback as UpstreamError", func(t *testing.T) {
+		mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"metadata":{"code":400,"message":"Encryption key tidak valid"}}`))
+		}))
+		defer mockServer.Close()
+
+		client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+		_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+			NomorSEP: "SIM-PLAINERR-01",
+			Diagnosa: []string{"I10"},
+		})
+		var upstreamErr *eklaim.UpstreamError
+		if !errors.As(err, &upstreamErr) {
+			t.Fatalf("expected UpstreamError for plaintext non-OK error, got %T (%v)", err, err)
+		}
+		if upstreamErr.Method != "new_claim" || upstreamErr.Message != "Encryption key tidak valid" {
+			t.Errorf("unexpected UpstreamError: %+v", upstreamErr)
+		}
+	})
+
+	t.Run("Rejects tampered HMAC ciphertext with crypto error", func(t *testing.T) {
+		mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			validBytes := []byte(`{"metadata":{"code":200,"message":"Ok"}}`)
+			enc, _ := eklaim.Encrypt(validBytes, testKeyHex)
+			tamperedBytes := []byte(enc)
+			if tamperedBytes[0] == 'A' {
+				tamperedBytes[0] = 'B'
+			} else {
+				tamperedBytes[0] = 'A'
+			}
+			_, _ = w.Write(tamperedBytes)
+		}))
+		defer mockServer.Close()
+
+		client := eklaim.NewClient(mockServer.URL, testKeyHex, "1234567", "CP", "1234567890123456", 2*time.Second)
+		_, err := client.SimulasiGrouper(context.Background(), eklaim.ParameterSimulasi{
+			NomorSEP: "SIM-TAMPER-01",
+			Diagnosa: []string{"I10"},
+		})
+		if err == nil {
+			t.Fatal("expected error for tampered ciphertext")
+		}
+		var upstreamErr *eklaim.UpstreamError
+		if errors.As(err, &upstreamErr) {
+			t.Fatalf("tampered ciphertext must return crypto error, not UpstreamError: %+v", upstreamErr)
+		}
+		if !strings.Contains(err.Error(), "SIGNATURE_NOT_MATCH") {
+			t.Errorf("expected SIGNATURE_NOT_MATCH error, got: %v", err)
+		}
+	})
 }

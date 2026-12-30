@@ -70,7 +70,7 @@ func (r *repository) queryRiwayatLabPA(ctx context.Context, whereClause string, 
 			pl.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpl.nm_perawatan, pl.kd_jenis_prw) AS nama_tindakan,
 			pl.kategori,
-			COALESCE(pl.status, '') AS status,
+			` + normalizedLabStatusSelect + `,
 			COALESCE(DATE_FORMAT(pl.tgl_periksa, '%%Y-%%m-%%d'), '') AS tgl_periksa,
 			pl.jam AS jam_periksa,
 			pl.dokter_perujuk AS kd_dokter_perujuk,
@@ -136,14 +136,19 @@ func (r *repository) queryRiwayatLabPA(ctx context.Context, whereClause string, 
 	return list, total, nil
 }
 
-func (r *repository) DetailHasilLabPA(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*HasilLaboratorium, error) {
+func (r *repository) DetailHasilLabPA(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*HasilLaboratorium, error) {
+	statusVal, ok := statusPeriksaLabValue(statusLanjut)
+	if !ok {
+		return nil, fmt.Errorf("repository: status lanjut '%s' tidak didukung", statusLanjut)
+	}
+
 	query := `
 		SELECT 
 			pl.no_rawat,
 			pl.kd_jenis_prw AS kode_tindakan,
 			COALESCE(jpl.nm_perawatan, pl.kd_jenis_prw) AS nama_tindakan,
 			pl.kategori,
-			COALESCE(pl.status, '') AS status,
+			` + normalizedLabStatusSelect + `,
 			COALESCE(DATE_FORMAT(pl.tgl_periksa, '%Y-%m-%d'), '') AS tgl_periksa,
 			pl.jam AS jam_periksa,
 			pl.dokter_perujuk AS kd_dokter_perujuk,
@@ -158,11 +163,11 @@ func (r *repository) DetailHasilLabPA(ctx context.Context, noRawat string, kodeT
 		LEFT JOIN dokter d_perujuk ON d_perujuk.kd_dokter = pl.dokter_perujuk
 		LEFT JOIN dokter d_pj ON d_pj.kd_dokter = pl.kd_dokter
 		LEFT JOIN petugas p ON p.nip = pl.nip
-		WHERE pl.no_rawat = ? AND pl.kd_jenis_prw = ? AND pl.tgl_periksa = ? AND pl.jam = ? AND pl.kategori = 'PA'
+		WHERE pl.no_rawat = ? AND pl.kd_jenis_prw = ? AND pl.tgl_periksa = ? AND pl.jam = ? AND pl.kategori = 'PA' AND pl.status = ?
 	`
 
 	var item HasilLaboratorium
-	err := r.db.QueryRowContext(ctx, query, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa).Scan(
+	err := r.db.QueryRowContext(ctx, query, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa, statusVal).Scan(
 		&item.NoRawat,
 		&item.KodeTindakan,
 		&item.NamaTindakan,
@@ -301,14 +306,6 @@ func (r *repository) hydrateDetailPAList(ctx context.Context, list []HasilLabora
 	return rows.Err()
 }
 
-func toNullString(val string) any {
-	trimmed := strings.TrimSpace(val)
-	if trimmed == "" {
-		return nil
-	}
-	return trimmed
-}
-
 func toZeroDateIfEmpty(val string) string {
 	trimmed := strings.TrimSpace(val)
 	if trimmed == "" {
@@ -367,14 +364,14 @@ func (r *repository) simpanPermintaanLabPAOnce(
 	_, err = tx.ExecContext(ctx, insertHeaderQuery,
 		noPermintaan, noRawat, req.TanggalPermintaan, req.JamPermintaan,
 		kodeDokter, status, req.InformasiTambahan, req.DiagnosaKlinis,
-		toNullString(tglPengambilanBahan),
-		toNullString(req.DiperolehDengan),
-		toNullString(req.LokasiJaringan),
-		toNullString(req.DiawetkanDengan),
-		toNullString(req.PernahDilakukanDi),
+		toZeroDateIfEmpty(tglPengambilanBahan),
+		strings.TrimSpace(req.DiperolehDengan),
+		strings.TrimSpace(req.LokasiJaringan),
+		strings.TrimSpace(req.DiawetkanDengan),
+		strings.TrimSpace(req.PernahDilakukanDi),
 		toZeroDateIfEmpty(req.TanggalPASebelumnya),
-		toNullString(req.NomorPASebelumnya),
-		toNullString(req.DiagnosaPASebelumnya),
+		strings.TrimSpace(req.NomorPASebelumnya),
+		strings.TrimSpace(req.DiagnosaPASebelumnya),
 	)
 	if err != nil {
 		return "", database.IsRetryableOrderError(err), err
@@ -422,7 +419,7 @@ func (r *repository) DaftarPermintaanLabPA(ctx context.Context, noRawat string, 
 			pl.jam_hasil,
 			pl.dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nama_dokter_perujuk,
-			pl.status,
+			` + normalizedLabStatusSelect + `,
 			pl.informasi_tambahan,
 			pl.diagnosa_klinis,
 			COALESCE(DATE_FORMAT(pl.pengambilan_bahan, '%%Y-%%m-%%d'), '') AS pengambilan_bahan,
@@ -532,7 +529,7 @@ func (r *repository) DaftarPermintaanLabPAByRM(ctx context.Context, noRkmMedis s
 			pl.jam_hasil,
 			pl.dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nama_dokter_perujuk,
-			pl.status,
+			` + normalizedLabStatusSelect + `,
 			pl.informasi_tambahan,
 			pl.diagnosa_klinis,
 			COALESCE(DATE_FORMAT(pl.pengambilan_bahan, '%%Y-%%m-%%d'), '') AS pengambilan_bahan,
@@ -558,7 +555,7 @@ func (r *repository) DaftarPermintaanLabPAByRM(ctx context.Context, noRkmMedis s
 	}
 	defer rows.Close()
 
-	var list []PermintaanLabPA
+	list := make([]PermintaanLabPA, 0)
 	for rows.Next() {
 		var item PermintaanLabPA
 		err := rows.Scan(
@@ -608,7 +605,7 @@ func (r *repository) DetailPermintaanLabPA(ctx context.Context, noPermintaan str
 			pl.jam_hasil,
 			pl.dokter_perujuk,
 			COALESCE(d.nm_dokter, '-') AS nama_dokter_perujuk,
-			pl.status,
+			` + normalizedLabStatusSelect + `,
 			pl.informasi_tambahan,
 			pl.diagnosa_klinis,
 			COALESCE(DATE_FORMAT(pl.pengambilan_bahan, '%Y-%m-%d'), '') AS pengambilan_bahan,
@@ -718,14 +715,14 @@ func (r *repository) UpdatePermintaanLabPA(ctx context.Context, noPermintaan str
 		WHERE noorder = ? AND ` + labPAUnlockedGuard
 	res, err := tx.ExecContext(ctx, updateHeaderQuery,
 		req.TanggalPermintaan, req.JamPermintaan, req.InformasiTambahan, req.DiagnosaKlinis,
-		toNullString(tglPengambilanBahan),
-		toNullString(req.DiperolehDengan),
-		toNullString(req.LokasiJaringan),
-		toNullString(req.DiawetkanDengan),
-		toNullString(req.PernahDilakukanDi),
+		toZeroDateIfEmpty(tglPengambilanBahan),
+		strings.TrimSpace(req.DiperolehDengan),
+		strings.TrimSpace(req.LokasiJaringan),
+		strings.TrimSpace(req.DiawetkanDengan),
+		strings.TrimSpace(req.PernahDilakukanDi),
 		toZeroDateIfEmpty(req.TanggalPASebelumnya),
-		toNullString(req.NomorPASebelumnya),
-		toNullString(req.DiagnosaPASebelumnya),
+		strings.TrimSpace(req.NomorPASebelumnya),
+		strings.TrimSpace(req.DiagnosaPASebelumnya),
 		noPermintaan,
 	)
 	if err != nil {

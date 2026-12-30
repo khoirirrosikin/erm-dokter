@@ -326,6 +326,12 @@ func TestRepository_CekStatusKamarInap(t *testing.T) {
 			if strings.Contains(query, "DATE_FORMAT") {
 				t.Errorf("expected sargable query without DATE_FORMAT, got: %s", query)
 			}
+			if strings.Contains(query, "stts_pulang IS NULL") {
+				t.Errorf("expected dead code stts_pulang IS NULL to be removed, got: %s", query)
+			}
+			if !strings.Contains(query, "stts_pulang IN ('-', '')") {
+				t.Errorf("expected enum index 0 handling stts_pulang IN ('-', ''), got: %s", query)
+			}
 			if !strings.Contains(query, "tgl_keluar < '1000-01-01'") {
 				t.Errorf("expected zero-date safe < '1000-01-01' check, got: %s", query)
 			}
@@ -392,8 +398,8 @@ func TestRepository_CekStatusKamarInap(t *testing.T) {
 func TestRepository_GetKelasRawat(t *testing.T) {
 	t.Run("Memprioritaskan kamar aktif dan trim spasi", func(t *testing.T) {
 		db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
-			if !strings.Contains(query, "(COALESCE(ki.stts_pulang, '-') = '-') DESC") {
-				t.Errorf("expected active room tie-breaker in ORDER BY, got: %s", query)
+			if !strings.Contains(query, "(COALESCE(NULLIF(ki.stts_pulang, ''), '-') = '-') DESC") {
+				t.Errorf("expected active room tie-breaker with NULLIF in ORDER BY, got: %s", query)
 			}
 			return []string{"kelas"}, [][]driver.Value{{"  Kelas 1  "}}, nil
 		})
@@ -430,8 +436,8 @@ func TestRepository_GetWaktuKeluarTerakhir(t *testing.T) {
 			if !strings.Contains(query, "ki.tgl_keluar >= '1000-01-01'") {
 				t.Errorf("expected sargable >= '1000-01-01' in WHERE, got: %s", query)
 			}
-			if !strings.Contains(query, "(COALESCE(ki.stts_pulang, '-') <> 'Pindah Kamar') DESC") {
-				t.Errorf("expected non-Pindah Kamar priority in ORDER BY, got: %s", query)
+			if !strings.Contains(query, "(COALESCE(NULLIF(ki.stts_pulang, ''), '-') <> 'Pindah Kamar') DESC") {
+				t.Errorf("expected non-Pindah Kamar priority with NULLIF in ORDER BY, got: %s", query)
 			}
 			return []string{"tgl_keluar", "jam_keluar"}, [][]driver.Value{{"2026-11-12", "14:30:00"}}, nil
 		})
@@ -499,6 +505,15 @@ func TestRepository_DaftarPasienRawatInap(t *testing.T) {
 			case strings.Contains(query, "AS page_keys"):
 				if strings.Contains(query, "GROUP_CONCAT") {
 					t.Errorf("unexpected correlated GROUP_CONCAT in main query: %s", query)
+				}
+				if strings.Contains(query, "stts_pulang IS NULL") {
+					t.Errorf("unexpected dead code stts_pulang IS NULL in main query: %s", query)
+				}
+				if !strings.Contains(query, "COALESCE(NULLIF(ki.stts_pulang, ''), '-') AS status_pulang") {
+					t.Errorf("expected NULLIF on status_pulang: %s", query)
+				}
+				if !strings.Contains(query, "CAST(ROUND(COALESCE(ki.lama, 0)) AS SIGNED) AS lama_inap") {
+					t.Errorf("expected CAST(ROUND(COALESCE(ki.lama, 0)) AS SIGNED): %s", query)
 				}
 				return stubRanapColumns(), [][]driver.Value{
 					stubRanapRow("2026/06/01/050495", "L", 3),
@@ -617,4 +632,100 @@ func TestRepository_DetailPasienRawatInap(t *testing.T) {
 			t.Fatalf("expected (nil, nil), got (%+v, %v)", detail, err)
 		}
 	})
+}
+
+func TestRepository_CekAksesKunjunganRanap(t *testing.T) {
+	t.Run("Fail-closed saat kodeDokter kosong tanpa memanggil DB", func(t *testing.T) {
+		db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			t.Fatalf("DB should not be queried when kodeDokter is empty")
+			return nil, nil, nil
+		})
+
+		repo := NewRepository(db)
+		allowed, err := repo.CekAksesKunjunganRanap(context.Background(), "2026/09/01/000001", "   ")
+		if err != nil || allowed {
+			t.Fatalf("expected (false, nil), got (%v, %v)", allowed, err)
+		}
+	})
+
+	t.Run("Fail-closed saat noRawat kosong tanpa memanggil DB", func(t *testing.T) {
+		db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			t.Fatalf("DB should not be queried when noRawat is empty")
+			return nil, nil, nil
+		})
+
+		repo := NewRepository(db)
+		allowed, err := repo.CekAksesKunjunganRanap(context.Background(), "  ", "D001")
+		if err != nil || allowed {
+			t.Fatalf("expected (false, nil), got (%v, %v)", allowed, err)
+		}
+	})
+
+	t.Run("Memeriksa dpjp_ranap dan reg_periksa serta mengembalikan true saat ada akses", func(t *testing.T) {
+		var capturedSQL string
+		var capturedArgs []driver.NamedValue
+		db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			capturedSQL = query
+			capturedArgs = args
+			return []string{"allowed"}, [][]driver.Value{{int64(1)}}, nil
+		})
+
+		repo := NewRepository(db)
+		allowed, err := repo.CekAksesKunjunganRanap(context.Background(), " 2026/09/01/000001 ", " D001 ")
+		if err != nil || !allowed {
+			t.Fatalf("expected (true, nil), got (%v, %v)", allowed, err)
+		}
+		if !strings.Contains(capturedSQL, "EXISTS(SELECT 1 FROM dpjp_ranap WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)") {
+			t.Errorf("expected dpjp_ranap EXISTS check, got: %s", capturedSQL)
+		}
+		if !strings.Contains(capturedSQL, "EXISTS(SELECT 1 FROM reg_periksa WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)") {
+			t.Errorf("expected reg_periksa EXISTS check, got: %s", capturedSQL)
+		}
+		if len(capturedArgs) != 4 ||
+			capturedArgs[0].Value != "2026/09/01/000001" || capturedArgs[1].Value != "D001" ||
+			capturedArgs[2].Value != "2026/09/01/000001" || capturedArgs[3].Value != "D001" {
+			t.Errorf("unexpected args: %+v", capturedArgs)
+		}
+	})
+
+	t.Run("Mengembalikan false saat bukan DPJP dan bukan dokter registrasi", func(t *testing.T) {
+		db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			return []string{"allowed"}, [][]driver.Value{{int64(0)}}, nil
+		})
+
+		repo := NewRepository(db)
+		allowed, err := repo.CekAksesKunjunganRanap(context.Background(), "2026/09/01/000001", "D999")
+		if err != nil || allowed {
+			t.Fatalf("expected (false, nil), got (%v, %v)", allowed, err)
+		}
+	})
+
+	t.Run("Error DB diteruskan", func(t *testing.T) {
+		dbErr := errors.New("db timeout")
+		db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+			return nil, nil, dbErr
+		})
+
+		repo := NewRepository(db)
+		allowed, err := repo.CekAksesKunjunganRanap(context.Background(), "2026/09/01/000001", "D001")
+		if allowed || !errors.Is(err, dbErr) {
+			t.Fatalf("expected (false, dbErr), got (%v, %v)", allowed, err)
+		}
+	})
+}
+
+func TestRepository_DaftarPasienRawatInap_MaxOffsetGuard(t *testing.T) {
+	db := newStubDB(t, func(query string, args []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		t.Fatalf("DB should not be queried when offset exceeds MaxOffsetRanap")
+		return nil, nil, nil
+	})
+
+	repo := NewRepository(db)
+	_, _, err := repo.DaftarPasienRawatInap(context.Background(), "D001", FilterPasienRawatInap{
+		Page:  999999,
+		Limit: 100,
+	})
+	if err == nil || !strings.Contains(err.Error(), "batas maksimum paginasi") {
+		t.Fatalf("expected max pagination error, got: %v", err)
+	}
 }

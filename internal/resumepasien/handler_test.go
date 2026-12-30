@@ -123,6 +123,8 @@ func (m *mockResumePasienService) ReferensiRalan(ctx context.Context) resumepasi
 	}
 }
 
+func (m *mockResumePasienService) SetMaxEditRalanJam(jam int) {}
+
 func dummyAuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := &token.Claims{
@@ -248,6 +250,7 @@ func TestResumePasienHandler(t *testing.T) {
 			DataResumePasienRalan: resumepasien.DataResumePasienRalan{
 				KeluhanUtama:  "Demam",
 				DiagnosaUtama: "Febris",
+				KeadaanPulang: resumepasien.KeadaanPulangHidup,
 			},
 		}
 		bodyBytes, _ := json.Marshal(payload)
@@ -259,6 +262,13 @@ func TestResumePasienHandler(t *testing.T) {
 
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("expected status 400 for mismatch NoRawat, got %d", w.Code)
+		}
+		var resp struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		if resp.Message != "Nomor rawat pada resume tidak sesuai dengan ID kunjungan" {
+			t.Fatalf("expected mismatch message, got %q", resp.Message)
 		}
 	})
 
@@ -528,6 +538,75 @@ func TestResumePasienHandler(t *testing.T) {
 
 		if w.Code != http.StatusOK {
 			t.Fatalf("expected status 200, got %d. Body: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("POST Ralan & Ranap menjalankan Sanitize -> Validate -> cek NoRawat", func(t *testing.T) {
+		mockSvc := &mockResumePasienService{
+			simpanFn: func(ctx context.Context, noRawat, kodeDokter string, req resumepasien.SimpanResumePasienRalanRequest) (*resumepasien.ResumePasienRalan, error) {
+				return &resumepasien.ResumePasienRalan{NoRawat: noRawat}, nil
+			},
+			simpanRanapFn: func(ctx context.Context, noRawat, kodeDokter string, req resumepasien.SimpanResumePasienRanapRequest) (*resumepasien.ResumePasienRanap, error) {
+				return &resumepasien.ResumePasienRanap{NoRawat: noRawat}, nil
+			},
+		}
+		handler := resumepasien.NewHandler(mockSvc, testEncKey)
+		mux := http.NewServeMux()
+		handler.RegisterRoutes(mux, dummyAuthMiddleware, dummyTimeoutMiddleware)
+
+		// Spasi pada no_rawat tetap lolos setelah Sanitize()
+		bodyRalan, _ := json.Marshal(resumepasien.SimpanResumePasienRalanRequest{
+			NoRawat: "  " + rawNoRawat + "  ",
+			DataResumePasienRalan: resumepasien.DataResumePasienRalan{
+				KeluhanUtama:  "Batuk",
+				DiagnosaUtama: "ISPA",
+				KeadaanPulang: resumepasien.KeadaanPulangHidup,
+			},
+		})
+		wRalan := httptest.NewRecorder()
+		mux.ServeHTTP(wRalan, httptest.NewRequest(http.MethodPost, "/api/v1/resume/ralan/"+encNoRawat, bytes.NewReader(bodyRalan)))
+		if wRalan.Code != http.StatusCreated {
+			t.Fatalf("expected 201 for trimmed ralan no_rawat, got %d: %s", wRalan.Code, wRalan.Body.String())
+		}
+
+		bodyRanap, _ := json.Marshal(resumepasien.SimpanResumePasienRanapRequest{
+			NoRawat: "  " + rawNoRawat + "  ",
+			DataResumePasienRanap: resumepasien.DataResumePasienRanap{
+				DiagnosaAwal:  "Chest Pain",
+				AlasanRawat:   "Nyeri dada",
+				KeluhanUtama:  "Nyeri dada",
+				DiagnosaUtama: "STEMI",
+				CaraKeluar:    resumepasien.CaraKeluarAtasIzinDokter,
+				KeadaanPulang: resumepasien.KeadaanPulangMembaik,
+				Dilanjutkan:   resumepasien.DilanjutkanKembaliKeRS,
+			},
+		})
+		wRanap := httptest.NewRecorder()
+		mux.ServeHTTP(wRanap, httptest.NewRequest(http.MethodPost, "/api/v1/resume/ranap/"+encNoRawat, bytes.NewReader(bodyRanap)))
+		if wRanap.Code != http.StatusCreated {
+			t.Fatalf("expected 201 for trimmed ranap no_rawat, got %d: %s", wRanap.Code, wRanap.Body.String())
+		}
+
+		// no_rawat kosong menghasilkan ValidationError sebelum cek mismatch
+		bodyEmpty, _ := json.Marshal(resumepasien.SimpanResumePasienRalanRequest{
+			NoRawat: "",
+			DataResumePasienRalan: resumepasien.DataResumePasienRalan{
+				KeluhanUtama:  "Batuk",
+				DiagnosaUtama: "ISPA",
+				KeadaanPulang: resumepasien.KeadaanPulangHidup,
+			},
+		})
+		wEmpty := httptest.NewRecorder()
+		mux.ServeHTTP(wEmpty, httptest.NewRequest(http.MethodPost, "/api/v1/resume/ralan/"+encNoRawat, bytes.NewReader(bodyEmpty)))
+		if wEmpty.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", wEmpty.Code)
+		}
+		var resp struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(wEmpty.Body.Bytes(), &resp)
+		if resp.Message != "Validasi gagal" {
+			t.Fatalf("expected Validasi gagal, got %q", resp.Message)
 		}
 	})
 }

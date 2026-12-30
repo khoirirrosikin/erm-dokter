@@ -11,6 +11,7 @@ import (
 
 type Service interface {
 	CekStatusKamarInap(ctx context.Context, noRawat string) (isKamarAktif bool, hasRecordKamar bool, err error)
+	CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error)
 	GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (tanggalKeluar string, jamKeluar string, err error)
 	GetKelasRawat(ctx context.Context, noRawat string) (string, error)
 	DaftarPasienRawatInap(ctx context.Context, kodeDokterLogin string, filter FilterPasienRawatInap) ([]KunjunganRawatInap, shared.PaginationMeta, error)
@@ -43,6 +44,24 @@ func (s *service) CekStatusKamarInap(ctx context.Context, noRawat string) (bool,
 	}
 
 	return isAktif, hasRecord, nil
+}
+
+func (s *service) CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+	noRawat = strings.TrimSpace(noRawat)
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if noRawat == "" || kodeDokter == "" {
+		return false, nil
+	}
+
+	allowed, err := s.repo.CekAksesKunjunganRanap(ctx, noRawat, kodeDokter)
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("Gagal memeriksa akses kunjungan rawat inap %s oleh dokter %s: %v", noRawat, kodeDokter, err)
+		}
+		return false, err
+	}
+
+	return allowed, nil
 }
 
 func (s *service) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (string, string, error) {

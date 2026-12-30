@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"erm-dokter/internal/pkg/logger"
@@ -34,13 +35,26 @@ func NewBusinessError(msg string, logDetail ...string) *BusinessError {
 	return &BusinessError{Message: msg, LogDetail: detail}
 }
 
-type ValidationError map[string]string
+type ValidationError struct {
+	Fields map[string]string
+}
 
-func (v ValidationError) Error() string {
-	var errs []string
-	for field, msg := range v {
+func NewValidationError(fields map[string]string) *ValidationError {
+	if fields == nil {
+		fields = make(map[string]string)
+	}
+	return &ValidationError{Fields: fields}
+}
+
+func (v *ValidationError) Error() string {
+	if v == nil || len(v.Fields) == 0 {
+		return "Validasi gagal"
+	}
+	errs := make([]string, 0, len(v.Fields))
+	for field, msg := range v.Fields {
 		errs = append(errs, field+": "+msg)
 	}
+	sort.Strings(errs)
 	return strings.Join(errs, "; ")
 }
 
@@ -147,7 +161,7 @@ func SetLogger(l *logger.Logger) {
 }
 
 func HandleError(w http.ResponseWriter, err error) {
-	var validationErr ValidationError
+	var validationErr *ValidationError
 	var businessErr *BusinessError
 	var unauthorizedErr *UnauthorizedError
 	var notFoundErr *NotFoundError
@@ -164,7 +178,7 @@ func HandleError(w http.ResponseWriter, err error) {
 		logMsg = fmt.Sprintf("Validasi input gagal: %v", validationErr)
 		statusCode = http.StatusBadRequest
 		respMsg = "Validasi gagal"
-		errData = validationErr
+		errData = validationErr.Fields
 	case errors.As(err, &businessErr):
 		logMsg = fmt.Sprintf("Aturan bisnis ditolak: %s", businessErr.LogMessage())
 		statusCode = http.StatusBadRequest

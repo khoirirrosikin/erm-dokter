@@ -3,14 +3,11 @@ package shared
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
-
-	"erm-dokter/internal/shared/apperror"
 )
 
-func ValidasiRentangTanggal(tanggal string, errs apperror.ValidationError) {
+func ValidasiRentangTanggal(tanggal string, errs map[string]string) {
 	const layout = "2006-01-02"
 	parts := strings.Split(tanggal, ",")
 
@@ -43,26 +40,22 @@ func ParseWaktu(tanggal, jam string) (time.Time, error) {
 		return time.Time{}, errors.New("Tanggal tidak boleh kosong")
 	}
 
-	tgl, err := time.Parse("2006-01-02", tanggal)
-	if err != nil {
+	if _, err := time.Parse("2006-01-02", tanggal); err != nil {
 		return time.Time{}, fmt.Errorf("Format tanggal tidak valid (YYYY-MM-DD): %w", err)
 	}
 
-	hour, min, sec := 0, 0, 0
-	if jam != "" {
-		jamParts := strings.Split(jam, ":")
-		if len(jamParts) >= 1 {
-			hour, _ = strconv.Atoi(jamParts[0])
-		}
-		if len(jamParts) >= 2 {
-			min, _ = strconv.Atoi(jamParts[1])
-		}
-		if len(jamParts) >= 3 {
-			sec, _ = strconv.Atoi(jamParts[2])
-		}
+	if jam == "" {
+		return time.ParseInLocation("2006-01-02 15:04:05", tanggal+" 00:00:00", time.Local)
 	}
 
-	return time.Date(tgl.Year(), tgl.Month(), tgl.Day(), hour, min, sec, 0, time.Local), nil
+	if t, err := time.ParseInLocation("2006-01-02 15:04:05", tanggal+" "+jam, time.Local); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation("2006-01-02 15:04", tanggal+" "+jam, time.Local); err == nil {
+		return t, nil
+	}
+
+	return time.Time{}, fmt.Errorf("Format jam tidak valid (HH:MM:SS): %q", jam)
 }
 
 func NormalizeKodePenjaminKunciBayar(daftarKode []string) []string {

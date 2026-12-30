@@ -21,15 +21,17 @@ import (
 type mockRepository struct {
 	daftarHasilLabPKFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, int, error)
 	daftarHasilLabPKByRMFn func(ctx context.Context, noRM string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, int, error)
-	detailHasilLabPKFn     func(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
+	detailHasilLabPKFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
 
 	daftarHasilLabPAFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, int, error)
 	daftarHasilLabPAByRMFn func(ctx context.Context, noRM string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, int, error)
-	detailHasilLabPAFn     func(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
+	detailHasilLabPAFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
 
 	daftarHasilLabMBFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, int, error)
 	daftarHasilLabMBByRMFn func(ctx context.Context, noRM string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, int, error)
-	detailHasilLabMBFn     func(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
+	detailHasilLabMBFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
+
+	getTemplateIDsByTindakanFn func(ctx context.Context, listKodeTindakan []string) (map[string][]int, error)
 
 	simpanPermintaanLabPKFn     func(ctx context.Context, noRawat string, kodeDokter string, statusLanjut shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPKRequest, kodeTindakanList []string, templateMap map[string][]int) (string, error)
 	daftarPermintaanLabPKFn     func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut) ([]laboratorium.PermintaanLabPK, error)
@@ -67,9 +69,9 @@ func (m *mockRepository) DaftarHasilLabPKByRM(ctx context.Context, noRM string, 
 	return nil, 0, nil
 }
 
-func (m *mockRepository) DetailHasilLabPK(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+func (m *mockRepository) DetailHasilLabPK(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 	if m.detailHasilLabPKFn != nil {
-		return m.detailHasilLabPKFn(ctx, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		return m.detailHasilLabPKFn(ctx, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	}
 	return nil, nil
 }
@@ -88,9 +90,9 @@ func (m *mockRepository) DaftarHasilLabPAByRM(ctx context.Context, noRM string, 
 	return nil, 0, nil
 }
 
-func (m *mockRepository) DetailHasilLabPA(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+func (m *mockRepository) DetailHasilLabPA(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 	if m.detailHasilLabPAFn != nil {
-		return m.detailHasilLabPAFn(ctx, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		return m.detailHasilLabPAFn(ctx, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	}
 	return nil, nil
 }
@@ -109,11 +111,18 @@ func (m *mockRepository) DaftarHasilLabMBByRM(ctx context.Context, noRM string, 
 	return nil, 0, nil
 }
 
-func (m *mockRepository) DetailHasilLabMB(ctx context.Context, noRawat string, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+func (m *mockRepository) DetailHasilLabMB(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan string, tanggalPeriksa string, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 	if m.detailHasilLabMBFn != nil {
-		return m.detailHasilLabMBFn(ctx, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		return m.detailHasilLabMBFn(ctx, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	}
 	return nil, nil
+}
+
+func (m *mockRepository) GetTemplateIDsByTindakan(ctx context.Context, listKodeTindakan []string) (map[string][]int, error) {
+	if m.getTemplateIDsByTindakanFn != nil {
+		return m.getTemplateIDsByTindakanFn(ctx, listKodeTindakan)
+	}
+	return map[string][]int{}, nil
 }
 
 func (m *mockRepository) SimpanPermintaanLabPK(ctx context.Context, noRawat string, kodeDokter string, statusLanjut shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPKRequest, kodeTindakanList []string, templateMap map[string][]int) (string, error) {
@@ -273,6 +282,14 @@ type mockRawatJalanService struct {
 	rawatjalan.Service
 	getWaktuRegistrasiFn func(ctx context.Context, noRawat string) (tanggal string, jam string, exists bool, err error)
 	getInfoRegistrasiFn  func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
+	cekAksesKunjunganFn  func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
+	if m.cekAksesKunjunganFn != nil {
+		return m.cekAksesKunjunganFn(ctx, noRawat, kodeDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) DaftarAntreanDokter(ctx context.Context, kodeDokter string, filter rawatjalan.FilterAntreanDokter) ([]rawatjalan.KunjunganRawatJalan, shared.PaginationMeta, error) {
@@ -539,12 +556,13 @@ func TestService_GetRiwayatLabKunjungan_PA_Success_WithBerkas(t *testing.T) {
 func TestService_GetDetailHasilLab_Success(t *testing.T) {
 	log := logger.New()
 	mockRepo := &mockRepository{
-		detailHasilLabPKFn: func(ctx context.Context, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+		detailHasilLabPKFn: func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 			return &laboratorium.HasilLaboratorium{
 				NoRawat:        noRawat,
 				KodeTindakan:   kodeTindakan,
 				NamaTindakan:   "DARAH LENGKAP",
 				Kategori:       "PK",
+				Status:         string(statusLanjut),
 				TanggalPeriksa: tanggalPeriksa,
 				JamPeriksa:     jamPeriksa,
 			}, nil
@@ -556,7 +574,7 @@ func TestService_GetDetailHasilLab_Success(t *testing.T) {
 	mockTindakan := &mockTindakanService{}
 
 	svc := laboratorium.NewService(mockRepo, mockBerkas, mockRawatJalan, mockRawatInap, mockTindakan, 48, testURLBerkas, []string{"005"}, []string{"015"}, []string{"010"}, log)
-	detail, err := svc.GetDetailHasilLab(context.Background(), shared.KategoriLabPK, "2026/04/22/000001", "LAB001", "2026-04-22", "10:00:00")
+	detail, err := svc.GetDetailHasilLab(context.Background(), shared.KategoriLabPK, "2026/04/22/000001", shared.StatusLanjutRawatJalan, "LAB001", "2026-04-22", "10:00:00")
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -568,7 +586,7 @@ func TestService_GetDetailHasilLab_Success(t *testing.T) {
 func TestService_GetDetailHasilLab_NotFound(t *testing.T) {
 	log := logger.New()
 	mockRepo := &mockRepository{
-		detailHasilLabPKFn: func(ctx context.Context, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+		detailHasilLabPKFn: func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 			return nil, sql.ErrNoRows
 		},
 	}
@@ -578,7 +596,7 @@ func TestService_GetDetailHasilLab_NotFound(t *testing.T) {
 	mockTindakan := &mockTindakanService{}
 
 	svc := laboratorium.NewService(mockRepo, mockBerkas, mockRawatJalan, mockRawatInap, mockTindakan, 48, testURLBerkas, []string{"005"}, []string{"015"}, []string{"010"}, log)
-	_, err := svc.GetDetailHasilLab(context.Background(), shared.KategoriLabPK, "2026/04/22/000001", "LAB001", "2026-04-22", "10:00:00")
+	_, err := svc.GetDetailHasilLab(context.Background(), shared.KategoriLabPK, "2026/04/22/000001", shared.StatusLanjutRawatJalan, "LAB001", "2026-04-22", "10:00:00")
 	if err == nil {
 		t.Fatalf("Expected error, got nil")
 	}
@@ -707,7 +725,7 @@ func TestService_PermintaanLabPK_BusinessScenarios(t *testing.T) {
 		if err == nil {
 			t.Fatal("Expected validation error for non-existent tindakan, got nil")
 		}
-		var valErr apperror.ValidationError
+		var valErr *apperror.ValidationError
 		if !errors.As(err, &valErr) {
 			t.Errorf("Expected ValidationError, got %T: %v", err, err)
 		}
@@ -748,7 +766,7 @@ func TestService_PermintaanLabPK_BusinessScenarios(t *testing.T) {
 		if err == nil {
 			t.Fatal("Expected validation error for template mismatch, got nil")
 		}
-		var valErr apperror.ValidationError
+		var valErr *apperror.ValidationError
 		if !errors.As(err, &valErr) {
 			t.Errorf("Expected ValidationError, got %T: %v", err, err)
 		}
@@ -1043,10 +1061,10 @@ func TestService_PermintaanLabPK_BusinessScenarios(t *testing.T) {
 		svc := laboratorium.NewService(mockRepo, mockBerkas, mockRawatJalan, mockRawatInap, mockTindakan, 48, testURLBerkas, nil, nil, nil, log)
 		err := svc.HapusPermintaanLabPK(context.Background(), "2026/09/03/000001", "PK-EXPIRED", shared.StatusLanjutRawatJalan, "DR01")
 		if err == nil {
-			t.Fatal("Expected BusinessError when ralan > 48h, got nil")
+			t.Fatal("Expected ForbiddenError when ralan > 24h, got nil")
 		}
-		if !strings.Contains(err.Error(), "48 jam") {
-			t.Errorf("Expected error to mention 48 jam, got: %v", err)
+		if !strings.Contains(err.Error(), "24 jam") {
+			t.Errorf("Expected error to mention 24 jam, got: %v", err)
 		}
 	})
 
@@ -2358,8 +2376,8 @@ func TestService_Laboratorium_Bug14WindowAndMultiPenjamin(t *testing.T) {
 			},
 			Pemeriksaan: []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "LAB01"}},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["tanggal_permintaan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["tanggal_permintaan"] == "" {
 			t.Fatalf("expected ValidationError on tanggal_permintaan when input > checkout, got %v", err)
 		}
 	})
@@ -2451,8 +2469,8 @@ func TestService_SimpanPermintaanLab_DuplicateKodeValidation(t *testing.T) {
 				{KodeTindakan: "LAB01"},
 			},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["pemeriksaan[0].id_template[1]"] == "" || valErr["pemeriksaan[1].id_tindakan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["pemeriksaan[0].id_template[1]"] == "" || valErr.Fields["pemeriksaan[1].id_tindakan"] == "" {
 			t.Fatalf("expected ValidationError on duplicate template and tindakan, got %v", err)
 		}
 	})
@@ -2470,8 +2488,8 @@ func TestService_SimpanPermintaanLab_DuplicateKodeValidation(t *testing.T) {
 				{KodeTindakan: "PA01"},
 			},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["pemeriksaan[1].id_tindakan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["pemeriksaan[1].id_tindakan"] == "" {
 			t.Fatalf("expected ValidationError on duplicate PA tindakan, got %v", err)
 		}
 	})
@@ -2489,8 +2507,8 @@ func TestService_SimpanPermintaanLab_DuplicateKodeValidation(t *testing.T) {
 				{KodeTindakan: "MB01"},
 			},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["pemeriksaan[0].id_template[1]"] == "" || valErr["pemeriksaan[1].id_tindakan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["pemeriksaan[0].id_template[1]"] == "" || valErr.Fields["pemeriksaan[1].id_tindakan"] == "" {
 			t.Fatalf("expected ValidationError on duplicate MB template and tindakan, got %v", err)
 		}
 	})
@@ -2590,5 +2608,412 @@ func TestUpdateAndHapusPermintaanLab_ConcurrentCashierAndSampleRaceReturnsForbid
 	var fErr *apperror.ForbiddenError
 	if !errors.As(err, &fErr) {
 		t.Fatalf("expected *apperror.ForbiddenError when cashier paid concurrently on Lab PK, got %T (%v)", err, err)
+	}
+}
+
+func TestService_Laboratorium_Batch4PolicyAuthAndAutoFill(t *testing.T) {
+	noRawat := "2026/09/05/000001"
+
+	t.Run("Ralan 24 jam default, SetMaxEditRalanJam override, dan Ranap 48 jam pasca-keluar", func(t *testing.T) {
+		reg25h := time.Now().Add(-25 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: reg25h.Format("2006-01-02"),
+					JamRegistrasi:     reg25h.Format("15:04:05"),
+					KodeDokter:        "DR01",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+		}
+		repo := &mockRepository{
+			simpanPermintaanLabPAFn: func(ctx context.Context, nr, kd string, st shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPARequest, list []string) (string, error) {
+				return "PA202609050001", nil
+			},
+			detailPermintaanLabPAFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPA, error) {
+				return &laboratorium.DetailPermintaanLabPA{
+					PermintaanLabPA: laboratorium.PermintaanLabPA{
+						PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: noRawat, Status: "Ralan"},
+					},
+				}, nil
+			},
+		}
+		svc := laboratorium.NewService(repo, &mockBerkasService{}, rj, &mockRawatInapService{}, &mockTindakanService{}, 48, testURLBerkas, nil, nil, nil, logger.New())
+		req := laboratorium.SimpanPermintaanLabPARequest{
+			PermintaanLabHeaderRequest: laboratorium.PermintaanLabHeaderRequest{
+				NoRawat:           noRawat,
+				TanggalPermintaan: time.Now().Add(-1 * time.Hour).Format("2006-01-02"),
+				JamPermintaan:     time.Now().Add(-1 * time.Hour).Format("15:04:05"),
+				DiagnosaKlinis:    "Tumor",
+			},
+			Pemeriksaan: []laboratorium.ItemPemeriksaanLabPARequest{{KodeTindakan: "PA01"}},
+		}
+
+		_, err := svc.SimpanPermintaanLabPA(context.Background(), "DR01", shared.StatusLanjutRawatJalan, req)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) || !strings.Contains(err.Error(), "24 jam") {
+			t.Fatalf("expected ForbiddenError mentioning 24 jam, got %v", err)
+		}
+
+		svc.SetMaxEditRalanJam(30)
+		if _, err := svc.SimpanPermintaanLabPA(context.Background(), "DR01", shared.StatusLanjutRawatJalan, req); err != nil {
+			t.Fatalf("expected success after SetMaxEditRalanJam(30), got %v", err)
+		}
+	})
+
+	t.Run("SimpanPermintaanLab PK/PA/MB status Ralan menolak 403 jika bukan DPJP/konsulen", func(t *testing.T) {
+		now := time.Now().Add(-1 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "DR_DPJP",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFn: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+		svc := laboratorium.NewService(&mockRepository{}, &mockBerkasService{}, rj, &mockRawatInapService{}, &mockTindakanService{}, 48, testURLBerkas, nil, nil, nil, logger.New())
+		hdr := laboratorium.PermintaanLabHeaderRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: time.Now().Format("2006-01-02"),
+			JamPermintaan:     time.Now().Format("15:04:05"),
+			DiagnosaKlinis:    "Febris",
+		}
+
+		var forbidden *apperror.ForbiddenError
+		if _, err := svc.SimpanPermintaanLabPK(context.Background(), "DR_OTHER", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPKRequest{
+			PermintaanLabHeaderRequest: hdr,
+			Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "PK01"}},
+		}); !errors.As(err, &forbidden) {
+			t.Fatalf("PK expected 403 ForbiddenError, got %v", err)
+		}
+		if _, err := svc.SimpanPermintaanLabPA(context.Background(), "DR_OTHER", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPARequest{
+			PermintaanLabHeaderRequest: hdr,
+			Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPARequest{{KodeTindakan: "PA01"}},
+		}); !errors.As(err, &forbidden) {
+			t.Fatalf("PA expected 403 ForbiddenError, got %v", err)
+		}
+		if _, err := svc.SimpanPermintaanLabMB(context.Background(), "DR_OTHER", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabMBRequest{
+			PermintaanLabHeaderRequest: hdr,
+			Pemeriksaan:                []laboratorium.ItemPemeriksaanLabMBRequest{{KodeTindakan: "MB01"}},
+		}); !errors.As(err, &forbidden) {
+			t.Fatalf("MB expected 403 ForbiddenError, got %v", err)
+		}
+	})
+
+	t.Run("Auto-fill sub-template PK saat KodeTemplate kosong dan MB tetap izinkan 0 template", func(t *testing.T) {
+		var capturedPKTemplates map[string][]int
+		var capturedMBTemplates map[string][]int
+		repo := &mockRepository{
+			getTemplateIDsByTindakanFn: func(ctx context.Context, listKode []string) (map[string][]int, error) {
+				res := make(map[string][]int)
+				for _, k := range listKode {
+					if k == "PK01" {
+						res[k] = []int{10, 20, 30}
+					}
+					// MB01 intentionally has 0 rows in template_laboratorium
+				}
+				return res, nil
+			},
+			simpanPermintaanLabPKFn: func(ctx context.Context, nr, kd string, st shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPKRequest, list []string, tmplMap map[string][]int) (string, error) {
+				capturedPKTemplates = tmplMap
+				return "PK202609050001", nil
+			},
+			detailPermintaanLabPKFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPK, error) {
+				return &laboratorium.DetailPermintaanLabPK{
+					PermintaanLabPK: laboratorium.PermintaanLabPK{
+						PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: noRawat, Status: "Ralan"},
+					},
+				}, nil
+			},
+			simpanPermintaanLabMBFn: func(ctx context.Context, nr, kd string, st shared.StatusLanjut, req laboratorium.SimpanPermintaanLabMBRequest, list []string, tmplMap map[string][]int) (string, error) {
+				capturedMBTemplates = tmplMap
+				return "MB202609050001", nil
+			},
+			detailPermintaanLabMBFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabMB, error) {
+				return &laboratorium.DetailPermintaanLabMB{
+					PermintaanLabMB: laboratorium.PermintaanLabMB{
+						PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: noRawat, Status: "Ralan"},
+					},
+				}, nil
+			},
+		}
+		svc := laboratorium.NewService(repo, &mockBerkasService{}, &mockRawatJalanService{}, &mockRawatInapService{}, &mockTindakanService{}, 48, testURLBerkas, nil, nil, nil, logger.New())
+		hdr := laboratorium.PermintaanLabHeaderRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: time.Now().Format("2006-01-02"),
+			JamPermintaan:     time.Now().Format("15:04:05"),
+			DiagnosaKlinis:    "Febris",
+		}
+
+		if _, err := svc.SimpanPermintaanLabPK(context.Background(), "DR01", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPKRequest{
+			PermintaanLabHeaderRequest: hdr,
+			Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "PK01"}},
+		}); err != nil {
+			t.Fatalf("PK auto-fill unexpected error: %v", err)
+		}
+		if len(capturedPKTemplates["PK01"]) != 3 || capturedPKTemplates["PK01"][0] != 10 || capturedPKTemplates["PK01"][2] != 30 {
+			t.Fatalf("expected auto-filled PK templates [10 20 30], got %v", capturedPKTemplates)
+		}
+
+		if _, err := svc.SimpanPermintaanLabMB(context.Background(), "DR01", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabMBRequest{
+			PermintaanLabHeaderRequest: hdr,
+			Pemeriksaan:                []laboratorium.ItemPemeriksaanLabMBRequest{{KodeTindakan: "MB01"}},
+		}); err != nil {
+			t.Fatalf("MB 0-template unexpected error: %v", err)
+		}
+		if len(capturedMBTemplates["MB01"]) != 0 {
+			t.Fatalf("expected 0 templates for MB01, got %v", capturedMBTemplates)
+		}
+	})
+}
+
+func TestService_Laboratorium_RevokedKonsulenRalanBlockedOnUpdateAndDelete(t *testing.T) {
+	now := time.Now().Add(-1 * time.Hour)
+	noRawat := "2026/09/05/000001"
+	hdr := laboratorium.PermintaanLabHeaderRequest{
+		NoRawat:           noRawat,
+		TanggalPermintaan: time.Now().Format("2006-01-02"),
+		JamPermintaan:     time.Now().Format("15:04:05"),
+		DiagnosaKlinis:    "Febris",
+	}
+
+	makeRJRevoked := func() *mockRawatJalanService {
+		return &mockRawatJalanService{
+			getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "DR_DPJP",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFn: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+	}
+
+	mutated := false
+	repo := &mockRepository{
+		detailPermintaanLabPKFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPK, error) {
+			return &laboratorium.DetailPermintaanLabPK{
+				PermintaanLabPK: laboratorium.PermintaanLabPK{
+					PermintaanLabHeader: laboratorium.PermintaanLabHeader{
+						NoPermintaan:      noPerm,
+						NoRawat:           noRawat,
+						KodeDokterPerujuk: "DR_KONSULEN",
+						Status:            "ralan",
+						TanggalSampel:     "0000-00-00",
+						JamSampel:         "00:00:00",
+						TanggalHasil:      "0000-00-00",
+						JamHasil:          "00:00:00",
+					},
+				},
+			}, nil
+		},
+		detailPermintaanLabPAFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPA, error) {
+			return &laboratorium.DetailPermintaanLabPA{
+				PermintaanLabPA: laboratorium.PermintaanLabPA{
+					PermintaanLabHeader: laboratorium.PermintaanLabHeader{
+						NoPermintaan:      noPerm,
+						NoRawat:           noRawat,
+						KodeDokterPerujuk: "DR_KONSULEN",
+						Status:            "ralan",
+						TanggalSampel:     "0000-00-00",
+						JamSampel:         "00:00:00",
+						TanggalHasil:      "0000-00-00",
+						JamHasil:          "00:00:00",
+					},
+				},
+			}, nil
+		},
+		detailPermintaanLabMBFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabMB, error) {
+			return &laboratorium.DetailPermintaanLabMB{
+				PermintaanLabMB: laboratorium.PermintaanLabMB{
+					PermintaanLabHeader: laboratorium.PermintaanLabHeader{
+						NoPermintaan:      noPerm,
+						NoRawat:           noRawat,
+						KodeDokterPerujuk: "DR_KONSULEN",
+						Status:            "ralan",
+						TanggalSampel:     "0000-00-00",
+						JamSampel:         "00:00:00",
+						TanggalHasil:      "0000-00-00",
+						JamHasil:          "00:00:00",
+					},
+				},
+			}, nil
+		},
+		updatePermintaanLabPKFn: func(ctx context.Context, _ string, _ laboratorium.SimpanPermintaanLabPKRequest, _ []string, _ map[string][]int) error {
+			mutated = true
+			return nil
+		},
+		hapusPermintaanLabPKFn: func(ctx context.Context, _ string) error {
+			mutated = true
+			return nil
+		},
+		updatePermintaanLabPAFn: func(ctx context.Context, _ string, _ laboratorium.SimpanPermintaanLabPARequest, _ []string) error {
+			mutated = true
+			return nil
+		},
+		hapusPermintaanLabPAFn: func(ctx context.Context, _ string) error {
+			mutated = true
+			return nil
+		},
+		updatePermintaanLabMBFn: func(ctx context.Context, _ string, _ laboratorium.SimpanPermintaanLabMBRequest, _ []string, _ map[string][]int) error {
+			mutated = true
+			return nil
+		},
+		hapusPermintaanLabMBFn: func(ctx context.Context, _ string) error {
+			mutated = true
+			return nil
+		},
+	}
+
+	svc := laboratorium.NewService(repo, &mockBerkasService{}, makeRJRevoked(), &mockRawatInapService{}, &mockTindakanService{}, 48, testURLBerkas, nil, nil, nil, logger.New())
+
+	var forbidden *apperror.ForbiddenError
+
+	if _, err := svc.UpdatePermintaanLabPK(context.Background(), "DR_KONSULEN", noRawat, "PK001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPKRequest{
+		PermintaanLabHeaderRequest: hdr,
+		Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "PK01"}},
+	}); !errors.As(err, &forbidden) {
+		t.Fatalf("UpdatePermintaanLabPK expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+	}
+	if err := svc.HapusPermintaanLabPK(context.Background(), noRawat, "PK001", shared.StatusLanjutRawatJalan, "DR_KONSULEN"); !errors.As(err, &forbidden) {
+		t.Fatalf("HapusPermintaanLabPK expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+	}
+
+	if _, err := svc.UpdatePermintaanLabPA(context.Background(), "DR_KONSULEN", noRawat, "PA001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPARequest{
+		PermintaanLabHeaderRequest: hdr,
+		Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPARequest{{KodeTindakan: "PA01"}},
+	}); !errors.As(err, &forbidden) {
+		t.Fatalf("UpdatePermintaanLabPA expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+	}
+	if err := svc.HapusPermintaanLabPA(context.Background(), noRawat, "PA001", shared.StatusLanjutRawatJalan, "DR_KONSULEN"); !errors.As(err, &forbidden) {
+		t.Fatalf("HapusPermintaanLabPA expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+	}
+
+	if _, err := svc.UpdatePermintaanLabMB(context.Background(), "DR_KONSULEN", noRawat, "MB001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabMBRequest{
+		PermintaanLabHeaderRequest: hdr,
+		Pemeriksaan:                []laboratorium.ItemPemeriksaanLabMBRequest{{KodeTindakan: "MB01"}},
+	}); !errors.As(err, &forbidden) {
+		t.Fatalf("UpdatePermintaanLabMB expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+	}
+	if err := svc.HapusPermintaanLabMB(context.Background(), noRawat, "MB001", shared.StatusLanjutRawatJalan, "DR_KONSULEN"); !errors.As(err, &forbidden) {
+		t.Fatalf("HapusPermintaanLabMB expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+	}
+
+	if mutated {
+		t.Fatal("expected no repository mutation to occur when konsulen Ralan access is revoked")
+	}
+}
+
+func TestUpdatePermintaanLab_UsesNoRawatParamForRegistrationValidation(t *testing.T) {
+	now := time.Now().Add(-1 * time.Hour)
+	tgl := now.Format("2006-01-02")
+	jam := now.Format("15:04:05")
+	paramNoRawat := "2026/09/05/000001"
+	otherNoRawat := "2026/09/05/999999"
+
+	var aksesNoRawats []string
+	var infoNoRawats []string
+
+	rj := &mockRawatJalanService{
+		cekAksesKunjunganFn: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+			aksesNoRawats = append(aksesNoRawats, nr)
+			return true, true, nil
+		},
+		getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			infoNoRawats = append(infoNoRawats, nr)
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: tgl,
+				JamRegistrasi:     jam,
+				KodeDokter:        "DR_DPJP",
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+			}, nil
+		},
+	}
+
+	makeHeader := func(noPerm string) laboratorium.PermintaanLabHeader {
+		return laboratorium.PermintaanLabHeader{
+			NoPermintaan:      noPerm,
+			NoRawat:           paramNoRawat,
+			TanggalPermintaan: tgl,
+			JamPermintaan:     jam,
+			KodeDokterPerujuk: "DR01",
+			Status:            "ralan",
+			TanggalSampel:     "0000-00-00",
+			JamSampel:         "00:00:00",
+			TanggalHasil:      "0000-00-00",
+			JamHasil:          "00:00:00",
+		}
+	}
+
+	repo := &mockRepository{
+		detailPermintaanLabPKFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPK, error) {
+			return &laboratorium.DetailPermintaanLabPK{
+				PermintaanLabPK: laboratorium.PermintaanLabPK{PermintaanLabHeader: makeHeader(noPerm)},
+			}, nil
+		},
+		detailPermintaanLabPAFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPA, error) {
+			return &laboratorium.DetailPermintaanLabPA{
+				PermintaanLabPA: laboratorium.PermintaanLabPA{PermintaanLabHeader: makeHeader(noPerm)},
+			}, nil
+		},
+		detailPermintaanLabMBFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabMB, error) {
+			return &laboratorium.DetailPermintaanLabMB{
+				PermintaanLabMB: laboratorium.PermintaanLabMB{PermintaanLabHeader: makeHeader(noPerm)},
+			}, nil
+		},
+	}
+
+	svc := laboratorium.NewService(repo, &mockBerkasService{}, rj, &mockRawatInapService{}, &mockTindakanService{}, 48, testURLBerkas, nil, nil, nil, logger.New())
+	hdr := laboratorium.PermintaanLabHeaderRequest{
+		NoRawat:           otherNoRawat,
+		TanggalPermintaan: tgl,
+		JamPermintaan:     jam,
+		DiagnosaKlinis:    "Febris",
+	}
+
+	if _, err := svc.UpdatePermintaanLabPK(context.Background(), "DR01", paramNoRawat, "PK001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPKRequest{
+		PermintaanLabHeaderRequest: hdr,
+		Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPKRequest{{KodeTindakan: "PK01", KodeTemplate: []int{1}}},
+	}); err != nil {
+		t.Fatalf("UpdatePermintaanLabPK unexpected error: %v", err)
+	}
+	if _, err := svc.UpdatePermintaanLabPA(context.Background(), "DR01", paramNoRawat, "PA001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabPARequest{
+		PermintaanLabHeaderRequest: hdr,
+		Pemeriksaan:                []laboratorium.ItemPemeriksaanLabPARequest{{KodeTindakan: "PA01"}},
+	}); err != nil {
+		t.Fatalf("UpdatePermintaanLabPA unexpected error: %v", err)
+	}
+	if _, err := svc.UpdatePermintaanLabMB(context.Background(), "DR01", paramNoRawat, "MB001", shared.StatusLanjutRawatJalan, laboratorium.SimpanPermintaanLabMBRequest{
+		PermintaanLabHeaderRequest: hdr,
+		Pemeriksaan:                []laboratorium.ItemPemeriksaanLabMBRequest{{KodeTindakan: "MB01", KodeTemplate: []int{1}}},
+	}); err != nil {
+		t.Fatalf("UpdatePermintaanLabMB unexpected error: %v", err)
+	}
+
+	if len(aksesNoRawats) != 3 || len(infoNoRawats) != 3 {
+		t.Fatalf("expected 3 calls each to CekAksesKunjungan and GetInfoRegistrasi, got %d and %d", len(aksesNoRawats), len(infoNoRawats))
+	}
+	for i, nr := range aksesNoRawats {
+		if nr != paramNoRawat {
+			t.Errorf("CekAksesKunjungan[%d] expected %q, got %q", i, paramNoRawat, nr)
+		}
+	}
+	for i, nr := range infoNoRawats {
+		if nr != paramNoRawat {
+			t.Errorf("GetInfoRegistrasi[%d] expected %q, got %q", i, paramNoRawat, nr)
+		}
 	}
 }

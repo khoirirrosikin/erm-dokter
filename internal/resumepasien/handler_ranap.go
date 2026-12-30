@@ -69,14 +69,14 @@ func (h *Handler) SimpanResumePasienRanap(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if req.NoRawat != noRawat {
-		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat pada resume tidak sesuai dengan ID kunjungan"))
-		return
-	}
-
 	req.Sanitize()
 	if errs := req.Validate(); errs != nil {
 		apperror.HandleError(w, errs)
+		return
+	}
+
+	if req.NoRawat != noRawat {
+		apperror.HandleError(w, apperror.NewBusinessError("Nomor rawat pada resume tidak sesuai dengan ID kunjungan"))
 		return
 	}
 

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"erm-dokter/internal/shared"
-	"erm-dokter/internal/shared/apperror"
 )
 
 func TestParseWaktu(t *testing.T) {
@@ -56,6 +55,48 @@ func TestParseWaktu(t *testing.T) {
 			jam:         "12:00:00",
 			expectError: true,
 		},
+		{
+			name:        "Tanggal tidak valid di kalender",
+			tanggal:     "2026-02-30",
+			jam:         "12:00:00",
+			expectError: true,
+		},
+		{
+			name:        "Jam bukan angka (abc)",
+			tanggal:     "2026-08-21",
+			jam:         "abc",
+			expectError: true,
+		},
+		{
+			name:        "Jam overflow (48:00:00)",
+			tanggal:     "2026-08-21",
+			jam:         "48:00:00",
+			expectError: true,
+		},
+		{
+			name:        "Jam melebihi 23 (25:00:00)",
+			tanggal:     "2026-08-21",
+			jam:         "25:00:00",
+			expectError: true,
+		},
+		{
+			name:        "Menit melebihi 59 (12:60:00)",
+			tanggal:     "2026-08-21",
+			jam:         "12:60:00",
+			expectError: true,
+		},
+		{
+			name:        "Detik melebihi 59 (12:30:60)",
+			tanggal:     "2026-08-21",
+			jam:         "12:30:60",
+			expectError: true,
+		},
+		{
+			name:        "Jam negatif (-1:00:00)",
+			tanggal:     "2026-08-21",
+			jam:         "-1:00:00",
+			expectError: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -75,13 +116,13 @@ func TestParseWaktu(t *testing.T) {
 }
 
 func TestValidasiRentangTanggal(t *testing.T) {
-	errs := make(apperror.ValidationError)
+	errs := make(map[string]string)
 	shared.ValidasiRentangTanggal("2026-01-01,2026-01-31", errs)
 	if len(errs) != 0 {
 		t.Fatalf("expected 0 errors, got %+v", errs)
 	}
 
-	errsInvalid := make(apperror.ValidationError)
+	errsInvalid := make(map[string]string)
 	shared.ValidasiRentangTanggal("2026-01-31,2026-01-01", errsInvalid)
 	if _, exists := errsInvalid["tanggal"]; !exists {
 		t.Error("expected validation error when tglAwal > tglAkhir")

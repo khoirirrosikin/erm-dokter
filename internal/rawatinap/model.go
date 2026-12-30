@@ -1,8 +1,10 @@
 package rawatinap
 
 import (
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
@@ -145,14 +147,38 @@ type FilterPasienRawatInap struct {
 	Limit           int                  `json:"limit,omitempty"`
 }
 
+const (
+	DefaultLimitRanap = 20
+	MaxLimitRanap     = 100
+	MaxPageRanap      = 500
+	MaxOffsetRanap    = 10000
+)
+
 func (f *FilterPasienRawatInap) Sanitize() {
+	f.Bangsal = strings.TrimSpace(f.Bangsal)
+	f.Kelas = strings.TrimSpace(f.Kelas)
+	f.Penjamin = strings.TrimSpace(f.Penjamin)
+	f.ScopeDPJP = ScopeDPJP(strings.TrimSpace(string(f.ScopeDPJP)))
+	f.StatusKunjungan = StatusKunjunganRanap(strings.TrimSpace(string(f.StatusKunjungan)))
+	f.StatusPulang = StatusPulang(strings.TrimSpace(string(f.StatusPulang)))
+	f.Tanggal = strings.TrimSpace(f.Tanggal)
+	f.Keyword = strings.TrimSpace(f.Keyword)
+	f.OrderBy = OrderByRanap(strings.TrimSpace(string(f.OrderBy)))
+	f.SortOrder = strings.TrimSpace(f.SortOrder)
+
+	if f.Limit <= 0 {
+		f.Limit = DefaultLimitRanap
+	} else if f.Limit > MaxLimitRanap {
+		f.Limit = MaxLimitRanap
+	}
 	if f.Page <= 0 {
 		f.Page = 1
+	} else if f.Page > MaxPageRanap {
+		f.Page = MaxPageRanap
 	}
-	if f.Limit <= 0 {
-		f.Limit = 20
-	} else if f.Limit > 100 {
-		f.Limit = 100
+	maxPageByOffset := MaxOffsetRanap/f.Limit + 1
+	if f.Page > maxPageByOffset {
+		f.Page = maxPageByOffset
 	}
 	if f.StatusKunjungan == "" {
 		f.StatusKunjungan = StatusKunjunganBelumKRS
@@ -166,14 +192,8 @@ func (f *FilterPasienRawatInap) Sanitize() {
 	if f.SortOrder == "" {
 		f.SortOrder = "DESC"
 	} else {
-		f.SortOrder = strings.ToUpper(strings.TrimSpace(f.SortOrder))
+		f.SortOrder = strings.ToUpper(f.SortOrder)
 	}
-	f.StatusPulang = StatusPulang(strings.TrimSpace(string(f.StatusPulang)))
-	f.Bangsal = strings.TrimSpace(f.Bangsal)
-	f.Kelas = strings.TrimSpace(f.Kelas)
-	f.Penjamin = strings.TrimSpace(f.Penjamin)
-	f.Tanggal = strings.TrimSpace(f.Tanggal)
-	f.Keyword = strings.TrimSpace(f.Keyword)
 
 	if f.Tanggal == "" && (f.StatusKunjungan == StatusKunjunganTanggalMRS || f.StatusKunjungan == StatusKunjunganTanggalKRS) {
 		today := time.Now().Format("2006-01-02")
@@ -182,11 +202,18 @@ func (f *FilterPasienRawatInap) Sanitize() {
 }
 
 func (f FilterPasienRawatInap) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := f.Page - 1
+	if p > math.MaxInt/f.Limit {
+		return math.MaxInt
+	}
+	return p * f.Limit
 }
 
-func (f FilterPasienRawatInap) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterPasienRawatInap) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if !shared.SortOrder(f.SortOrder).IsValid() {
 		errs["sort_order"] = "Jenis pengurutan tidak valid"
 	}
@@ -205,11 +232,11 @@ func (f FilterPasienRawatInap) Validate() apperror.ValidationError {
 	if f.Tanggal != "" {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
-	if len(f.Keyword) > 0 && len(f.Keyword) < 3 {
+	if keywordLen := utf8.RuneCountInString(strings.TrimSpace(f.Keyword)); keywordLen > 0 && keywordLen < 3 {
 		errs["keyword"] = "Kata kunci pencarian minimal 3 karakter"
 	}
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

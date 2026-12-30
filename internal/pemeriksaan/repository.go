@@ -69,7 +69,7 @@ func scanPemeriksaan(s scanner) (*Pemeriksaan, error) {
 const selectPemeriksaanRalan = `
 	SELECT 
 		pr.no_rawat,
-		DATE_FORMAT(pr.tgl_perawatan, '%%Y-%%m-%%d') AS tanggal_pemeriksaan,
+		COALESCE(DATE_FORMAT(pr.tgl_perawatan, '%%Y-%%m-%%d'), '') AS tanggal_pemeriksaan,
 		pr.jam_rawat AS jam_pemeriksaan,
 		COALESCE(pr.suhu_tubuh, '') AS suhu_tubuh,
 		COALESCE(pr.tensi, '') AS tensi,
@@ -100,7 +100,7 @@ const selectPemeriksaanRalan = `
 const selectPemeriksaanRanap = `
 	SELECT 
 		pr.no_rawat,
-		DATE_FORMAT(pr.tgl_perawatan, '%%Y-%%m-%%d') AS tanggal_pemeriksaan,
+		COALESCE(DATE_FORMAT(pr.tgl_perawatan, '%%Y-%%m-%%d'), '') AS tanggal_pemeriksaan,
 		pr.jam_rawat AS jam_pemeriksaan,
 		COALESCE(pr.suhu_tubuh, '') AS suhu_tubuh,
 		COALESCE(pr.tensi, '') AS tensi,
@@ -182,6 +182,9 @@ func buildBaseQuery(listNoRawat []string, statusLanjut shared.StatusLanjut, filt
 }
 
 func (r *repository) DaftarPemeriksaan(ctx context.Context, listNoRawat []string, statusLanjut shared.StatusLanjut, filter FilterDaftarPemeriksaan) ([]Pemeriksaan, int, error) {
+	if len(listNoRawat) == 0 {
+		return make([]Pemeriksaan, 0), 0, nil
+	}
 	baseQuery, baseArgs := buildBaseQuery(listNoRawat, statusLanjut, filter)
 
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM (%s) AS t", baseQuery)

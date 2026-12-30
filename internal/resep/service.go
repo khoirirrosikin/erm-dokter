@@ -26,6 +26,7 @@ type Service interface {
 	UpdateResep(ctx context.Context, kodeDokter, noRawat, noResep string, statusLanjut shared.StatusLanjut, req SimpanResepRequest) (*Resep, error)
 	DaftarAturanPakai(ctx context.Context, keyword string) ([]AturanPakai, error)
 	DaftarMetodeRacik(ctx context.Context) ([]MetodeRacik, error)
+	SetMaxEditRalanJam(jam int)
 }
 
 type service struct {
@@ -34,6 +35,7 @@ type service struct {
 	rawatInapService       rawatinap.Service
 	obatService            obat.Service
 	maxEditJam             int
+	maxEditRalanJam        int
 	kodePenjaminKunciBayar []string
 	log                    *logger.Logger
 }
@@ -48,12 +50,33 @@ func NewService(repo Repository, rawatJalanService rawatjalan.Service, rawatInap
 		rawatInapService:       rawatInapService,
 		obatService:            obatService,
 		maxEditJam:             maxEditJam,
+		maxEditRalanJam:        24,
 		kodePenjaminKunciBayar: shared.NormalizeKodePenjaminKunciBayar(kodePenjaminKunciBayar),
 		log:                    log,
 	}
 }
 
+func (s *service) SetMaxEditRalanJam(jam int) {
+	if jam <= 0 {
+		jam = 24
+	}
+	s.maxEditRalanJam = jam
+}
+
 func (s *service) DaftarResep(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter FilterDaftarResep) ([]Resep, shared.PaginationMeta, error) {
+	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
+	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return nil, shared.PaginationMeta{}, apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+		}
+		s.log.Error("Gagal memeriksa registrasi kunjungan no_rawat %s: %v", noRawat, err)
+		return nil, shared.PaginationMeta{}, err
+	}
+	if infoRegistrasi == nil {
+		return nil, shared.PaginationMeta{}, apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+	}
+
 	data, total, err := s.repo.DaftarResep(ctx, noRawat, statusLanjut, filter)
 	if err != nil {
 		s.log.Error("Gagal mengambil daftar resep untuk no_rawat %s: %v", noRawat, err)
@@ -90,7 +113,7 @@ func (s *service) DetailResep(ctx context.Context, noResep string) (*Resep, erro
 }
 
 func (s *service) SimpanResep(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req SimpanResepRequest) (*Resep, error) {
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, &req.TanggalPeresepan, &req.JamPeresepan, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis, statusLanjut, "disimpan"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, req.NoRawat, &req.TanggalPeresepan, &req.JamPeresepan, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis, statusLanjut, "disimpan"); err != nil {
 		return nil, err
 	}
 
@@ -125,6 +148,16 @@ func (s *service) HapusResep(ctx context.Context, kodeDokter, noRawat, noResep s
 		return err
 	}
 
+	isBridged, err := s.repo.CekBridgingApotekBPJS(ctx, noResep)
+	if err != nil {
+		s.log.Error("Gagal memeriksa status bridging Apotek BPJS untuk no_resep '%s': %v", noResep, err)
+		return err
+	}
+	if isBridged {
+		s.log.Warn("Percobaan hapus resep no_resep %s ditolak: telah terhubung bridging Apotek BPJS", noResep)
+		return apperror.NewForbiddenError("Resep obat telah terhubung bridging Apotek BPJS, tidak dapat dihapus")
+	}
+
 	orderStatus := statusLanjut
 	if orderStatus == "" {
 		if strings.EqualFold(resep.Status, string(shared.StatusLanjutRawatInap)) {
@@ -134,7 +167,7 @@ func (s *service) HapusResep(ctx context.Context, kodeDokter, noRawat, noResep s
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, nil, nil, false, false, orderStatus, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, noRawat, nil, nil, false, false, orderStatus, "dihapus"); err != nil {
 		return err
 	}
 
@@ -160,6 +193,16 @@ func (s *service) UpdateResep(ctx context.Context, kodeDokter, noRawat, noResep 
 		return nil, err
 	}
 
+	isBridged, err := s.repo.CekBridgingApotekBPJS(ctx, noResep)
+	if err != nil {
+		s.log.Error("Gagal memeriksa status bridging Apotek BPJS untuk no_resep '%s': %v", noResep, err)
+		return nil, err
+	}
+	if isBridged {
+		s.log.Warn("Percobaan ubah resep no_resep %s ditolak: telah terhubung bridging Apotek BPJS", noResep)
+		return nil, apperror.NewForbiddenError("Resep obat telah terhubung bridging Apotek BPJS, tidak dapat diubah")
+	}
+
 	orderStatus := statusLanjut
 	if orderStatus == "" {
 		if strings.EqualFold(resep.Status, string(shared.StatusLanjutRawatInap)) {
@@ -181,16 +224,16 @@ func (s *service) UpdateResep(ctx context.Context, kodeDokter, noRawat, noResep 
 		}
 		if effWaktu, errWaktu := shared.ParseWaktu(effTgl, effJam); errWaktu == nil {
 			if effWaktu.After(time.Now().Add(5 * time.Minute)) {
-				return nil, apperror.ValidationError{
+				return nil, apperror.NewValidationError(map[string]string{
 					"tanggal_peresepan": "Waktu peresepan tidak boleh melebihi waktu saat ini",
-				}
+				})
 			}
 		}
 		ptrTgl = &effTgl
 		ptrJam = &effJam
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, ptrTgl, ptrJam, false, false, orderStatus, "diubah"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, noRawat, ptrTgl, ptrJam, false, false, orderStatus, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -241,6 +284,10 @@ func (s *service) resolveMutasiResepError(ctx context.Context, noRawat, kodeDokt
 		if valErr := s.validasiAksesDanStatusResep(resepTerbaru, noRawat, kodeDokter, statusLanjut, action); valErr != nil {
 			return valErr, true
 		}
+		if isBridged, bridgeErr := s.repo.CekBridgingApotekBPJS(ctx, noResep); bridgeErr == nil && isBridged {
+			s.log.Warn("Percobaan %s resep no_resep %s ditolak saat mutasi: telah terhubung bridging Apotek BPJS", action, noResep)
+			return apperror.NewForbiddenError(fmt.Sprintf("Resep obat telah terhubung bridging Apotek BPJS, tidak dapat %s", action)), true
+		}
 		return apperror.NewNotFoundError(
 			"Resep obat tidak ditemukan",
 			fmt.Sprintf("Data resep no_resep '%s' tidak ditemukan", noResep),
@@ -283,7 +330,7 @@ func (s *service) validasiAksesDanStatusResep(resep *Resep, noRawat, kodeDokter 
 }
 
 func (s *service) validasiKeberadaanObat(ctx context.Context, req SimpanResepRequest) error {
-	dupErrs := make(apperror.ValidationError)
+	dupErrs := make(map[string]string)
 	listKode := make([]string, 0)
 
 	seenDokter := make(map[string]bool, len(req.ResepDokter))
@@ -311,7 +358,7 @@ func (s *service) validasiKeberadaanObat(ctx context.Context, req SimpanResepReq
 		}
 	}
 	if len(dupErrs) > 0 {
-		return dupErrs
+		return apperror.NewValidationError(dupErrs)
 	}
 
 	if len(listKode) == 0 {
@@ -324,7 +371,7 @@ func (s *service) validasiKeberadaanObat(ctx context.Context, req SimpanResepReq
 		return err
 	}
 
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	for i, rd := range req.ResepDokter {
 		if !foundMap[rd.KodeObat] {
 			valErrs[fmt.Sprintf("resep_dokter[%d].id_obat", i)] = "Obat tidak ditemukan"
@@ -341,7 +388,7 @@ func (s *service) validasiKeberadaanObat(ctx context.Context, req SimpanResepReq
 
 	if len(valErrs) > 0 {
 		s.log.Warn("Validasi keberadaan obat gagal untuk no_rawat %s: %+v", req.NoRawat, valErrs)
-		return valErrs
+		return apperror.NewValidationError(valErrs)
 	}
 
 	return nil
@@ -365,7 +412,7 @@ func (s *service) validasiMetodeRacik(ctx context.Context, req SimpanResepReques
 		return err
 	}
 
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	for i, rr := range req.ResepRacikan {
 		if !foundMap[rr.KodeRacik] {
 			valErrs[fmt.Sprintf("resep_racikan[%d].kode_racik", i)] = "Metode racik tidak ditemukan"
@@ -374,15 +421,43 @@ func (s *service) validasiMetodeRacik(ctx context.Context, req SimpanResepReques
 
 	if len(valErrs) > 0 {
 		s.log.Warn("Validasi metode racik gagal untuk no_rawat %s: %+v", req.NoRawat, valErrs)
-		return valErrs
+		return apperror.NewValidationError(valErrs)
 	}
 
 	return nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat string, ptrTanggalPeresepan, ptrJamPeresepan *string, tanggalDefaultOtomatis, jamDefaultOtomatis bool, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	exists, authorized, err := s.rawatJalanService.CekAksesKunjungan(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !exists {
+		return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+	}
+	if !authorized {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter string, cekAksesRalan bool, noRawat string, ptrTanggalPeresepan, ptrJamPeresepan *string, tanggalDefaultOtomatis, jamDefaultOtomatis bool, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return err
+		}
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
 	}
@@ -392,6 +467,21 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 
 	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
 		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, resep tidak dapat %s", aksi))
+	}
+
+	if cekAksesRalan && strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatJalan)) {
+		deskripsiAksi := "mengakses resep"
+		switch aksi {
+		case "disimpan":
+			deskripsiAksi = "menyimpan resep"
+		case "diubah":
+			deskripsiAksi = "mengubah resep"
+		case "dihapus":
+			deskripsiAksi = "menghapus resep"
+		}
+		if err := s.validasiAksesDokterRalan(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, deskripsiAksi); err != nil {
+			return err
+		}
 	}
 
 	if shared.IsPenjaminTerkunciSudahBayar(infoRegistrasi.StatusBayar, infoRegistrasi.KodePenjamin, s.kodePenjaminKunciBayar) {
@@ -434,9 +524,9 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 		}
 		if isAktifRanap {
 			if hasWaktuInput && waktuPeresepan.Before(waktuRegistrasi) {
-				return apperror.ValidationError{
+				return apperror.NewValidationError(map[string]string{
 					"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
-				}
+				})
 			}
 			return nil
 		}
@@ -484,31 +574,31 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 		}
 
 		if hasWaktuInput && waktuPeresepan.Before(waktuRegistrasi) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
-			}
+			})
 		}
 
 		if hasWaktuInput && waktuPeresepan.After(waktuKeluar) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh melebihi waktu pulang kamar inap (%s %s)", tanggalPeresepan, jamPeresepan, tglKeluar, jamKeluarNorm),
-			}
+			})
 		}
 
 		return nil
 	}
 
 	if hasWaktuInput && waktuPeresepan.Before(waktuRegistrasi) {
-		return apperror.ValidationError{
+		return apperror.NewValidationError(map[string]string{
 			"tanggal_peresepan": fmt.Sprintf("Waktu peresepan (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPeresepan, jamPeresepan, tanggalRegistrasi, jamRegistrasi),
-		}
+		})
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
 	if time.Now().After(batasWaktu) {
 		return apperror.NewForbiddenError(
-			fmt.Sprintf("Resep obat tidak dapat %s, melewati batas %d jam", aksi, s.maxEditJam),
-			fmt.Sprintf("Resep obat no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
+			fmt.Sprintf("Resep obat tidak dapat %s, melewati batas %d jam", aksi, s.maxEditRalanJam),
+			fmt.Sprintf("Resep obat no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
 		)
 	}
 

@@ -15,7 +15,7 @@ import (
 func (s *service) SimpanPermintaanLabPA(ctx context.Context, kodeDokterLogin string, statusLanjut shared.StatusLanjut, req SimpanPermintaanLabPARequest) (*DetailPermintaanLabPA, error) {
 	noRawat := req.NoRawat
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "dibuat"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "dibuat"); err != nil {
 		return nil, err
 	}
 
@@ -53,7 +53,7 @@ func (s *service) UpdatePermintaanLabPA(ctx context.Context, kodeDokterLogin, no
 		return nil, err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "diubah"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, req.TanggalPermintaan, req.JamPermintaan, statusLanjut, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -80,7 +80,7 @@ func (s *service) UpdatePermintaanLabPA(ctx context.Context, kodeDokterLogin, no
 }
 
 func (s *service) validasiTindakanLabPA(ctx context.Context, noRawat string, req SimpanPermintaanLabPARequest) ([]string, error) {
-	dupErrs := make(apperror.ValidationError)
+	dupErrs := make(map[string]string)
 	var kodeTindakanList []string
 	seenTindakan := make(map[string]bool, len(req.Pemeriksaan))
 
@@ -95,7 +95,7 @@ func (s *service) validasiTindakanLabPA(ctx context.Context, noRawat string, req
 		}
 	}
 	if len(dupErrs) > 0 {
-		return nil, dupErrs
+		return nil, apperror.NewValidationError(dupErrs)
 	}
 
 	foundTindakan, err := s.tindakanService.CekKeberadaanTindakanLab(ctx, shared.KategoriLabPA, kodeTindakanList)
@@ -104,7 +104,7 @@ func (s *service) validasiTindakanLabPA(ctx context.Context, noRawat string, req
 		return nil, err
 	}
 
-	valErrs := make(apperror.ValidationError)
+	valErrs := make(map[string]string)
 	for i, item := range req.Pemeriksaan {
 		if !foundTindakan[item.KodeTindakan] {
 			valErrs[fmt.Sprintf("pemeriksaan[%d].id_tindakan", i)] = fmt.Sprintf("Pemeriksaan ke-%d: Data master tindakan laboratorium tidak ditemukan", i+1)
@@ -112,7 +112,7 @@ func (s *service) validasiTindakanLabPA(ctx context.Context, noRawat string, req
 	}
 	if len(valErrs) > 0 {
 		s.log.Warn("Validasi keberadaan tindakan lab PA gagal untuk no_rawat %s: %+v", noRawat, valErrs)
-		return nil, valErrs
+		return nil, apperror.NewValidationError(valErrs)
 	}
 
 	return kodeTindakanList, nil
@@ -186,7 +186,7 @@ func (s *service) HapusPermintaanLabPA(ctx context.Context, noRawat string, noPe
 		}
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, "", "", orderStatus, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, "", "", orderStatus, "dihapus"); err != nil {
 		return err
 	}
 

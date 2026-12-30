@@ -30,9 +30,9 @@ func TestAppErrors(t *testing.T) {
 		},
 		{
 			name: "ValidationError",
-			err: apperror.ValidationError{
+			err: apperror.NewValidationError(map[string]string{
 				"nama": "wajib diisi",
-			},
+			}),
 			expectedCode: http.StatusBadRequest,
 			checkMsg:     "Validasi gagal",
 		},
@@ -96,6 +96,34 @@ func TestAppErrors(t *testing.T) {
 				t.Errorf("Expected message '%s', got '%s'", tc.checkMsg, resp.Message)
 			}
 		})
+	}
+}
+
+func TestValidationError_JSONShapeAndComparability(t *testing.T) {
+	apperror.SetLogger(logger.New())
+
+	var err1 error = apperror.NewValidationError(map[string]string{"nama": "wajib diisi"})
+	var err2 error = apperror.NewValidationError(map[string]string{"nama": "wajib diisi"})
+	if err1 == err2 {
+		t.Fatal("expected distinct *ValidationError pointers not to be equal")
+	}
+
+	rr := httptest.NewRecorder()
+	apperror.HandleError(rr, err1)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rr.Code)
+	}
+
+	var resp struct {
+		Success bool              `json:"success"`
+		Message string            `json:"message"`
+		Error   map[string]string `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+	if resp.Error["nama"] != "wajib diisi" {
+		t.Fatalf("expected error map {\"nama\":\"wajib diisi\"}, got %+v", resp.Error)
 	}
 }
 

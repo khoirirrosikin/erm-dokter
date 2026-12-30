@@ -47,7 +47,7 @@ func (r *repository) DaftarOpsiPoliDokter(ctx context.Context, kodeDokterLogin, 
 	}
 
 	query += `
-		GROUP BY j.kd_poli, j.kd_dokter
+		GROUP BY j.kd_poli, p.nm_poli, j.kd_dokter, d.nm_dokter
 		ORDER BY p.nm_poli ASC, d.nm_dokter ASC
 	`
 
@@ -176,6 +176,11 @@ const existsAktivitasDokterKonsulen = `
 		OR EXISTS(SELECT 1 FROM penilaian_medis_ralan_kandungan WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)
 		OR EXISTS(SELECT 1 FROM penilaian_medis_igd WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)
 		OR EXISTS(SELECT 1 FROM resep_obat WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)
+		OR EXISTS(SELECT 1 FROM resume_pasien WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)
+		OR EXISTS(SELECT 1 FROM permintaan_lab WHERE no_rawat = ? AND dokter_perujuk = ? LIMIT 1)
+		OR EXISTS(SELECT 1 FROM permintaan_labpa WHERE no_rawat = ? AND dokter_perujuk = ? LIMIT 1)
+		OR EXISTS(SELECT 1 FROM permintaan_labmb WHERE no_rawat = ? AND dokter_perujuk = ? LIMIT 1)
+		OR EXISTS(SELECT 1 FROM permintaan_radiologi WHERE no_rawat = ? AND dokter_perujuk = ? LIMIT 1)
 	)
 `
 
@@ -184,6 +189,11 @@ func (r *repository) CekAktivitasDokterKonsulen(ctx context.Context, noRawat, kd
 	err := r.db.QueryRowContext(
 		ctx,
 		existsAktivitasDokterKonsulen,
+		noRawat, kdDokter,
+		noRawat, kdDokter,
+		noRawat, kdDokter,
+		noRawat, kdDokter,
+		noRawat, kdDokter,
 		noRawat, kdDokter,
 		noRawat, kdDokter,
 		noRawat, kdDokter,

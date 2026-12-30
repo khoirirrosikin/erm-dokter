@@ -20,7 +20,7 @@ import (
 type Service interface {
 	GetRiwayatLabKunjungan(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, filter FilterRiwayatLab) (*HasilLaboratoriumKunjungan, shared.PaginationMeta, error)
 	GetRiwayatLabPasien(ctx context.Context, kategori shared.KategoriLab, noRM string, statusLanjut shared.StatusLanjut, filter FilterRiwayatLab) ([]HasilLaboratorium, shared.PaginationMeta, error)
-	GetDetailHasilLab(ctx context.Context, kategori shared.KategoriLab, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*HasilLaboratorium, error)
+	GetDetailHasilLab(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*HasilLaboratorium, error)
 
 	SimpanPermintaanLabPK(ctx context.Context, kodeDokterLogin string, statusLanjut shared.StatusLanjut, req SimpanPermintaanLabPKRequest) (*DetailPermintaanLabPK, error)
 	GetDaftarPermintaanLabPK(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut) ([]PermintaanLabPK, error)
@@ -42,6 +42,7 @@ type Service interface {
 	GetDetailPermintaanLabMB(ctx context.Context, noPermintaan string) (*DetailPermintaanLabMB, error)
 	UpdatePermintaanLabMB(ctx context.Context, kodeDokterLogin, noRawat, noPermintaan string, statusLanjut shared.StatusLanjut, req SimpanPermintaanLabMBRequest) (*DetailPermintaanLabMB, error)
 	HapusPermintaanLabMB(ctx context.Context, noRawat string, noPermintaan string, statusLanjut shared.StatusLanjut, kodeDokterLogin string) error
+	SetMaxEditRalanJam(jam int)
 }
 
 type service struct {
@@ -51,6 +52,7 @@ type service struct {
 	rawatInapService       rawatinap.Service
 	tindakanService        tindakan.Service
 	maxEditJam             int
+	maxEditRalanJam        int
 	kodePenjaminKunciBayar []string
 	urlBerkasDigital       string
 	kodeBerkasPK           []string
@@ -85,6 +87,7 @@ func NewService(
 		rawatInapService:       rawatInapService,
 		tindakanService:        tindakanService,
 		maxEditJam:             maxEditJam,
+		maxEditRalanJam:        24,
 		kodePenjaminKunciBayar: shared.NormalizeKodePenjaminKunciBayar(kodePenjaminKunciBayar),
 		urlBerkasDigital:       baseURL,
 		kodeBerkasPK:           kodeBerkasPK,
@@ -92,6 +95,13 @@ func NewService(
 		kodeBerkasMB:           kodeBerkasMB,
 		log:                    log,
 	}
+}
+
+func (s *service) SetMaxEditRalanJam(jam int) {
+	if jam <= 0 {
+		jam = 24
+	}
+	s.maxEditRalanJam = jam
 }
 
 func (s *service) GetRiwayatLabKunjungan(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, filter FilterRiwayatLab) (*HasilLaboratoriumKunjungan, shared.PaginationMeta, error) {
@@ -151,17 +161,17 @@ func (s *service) GetRiwayatLabPasien(ctx context.Context, kategori shared.Kateg
 	return items, meta, nil
 }
 
-func (s *service) GetDetailHasilLab(ctx context.Context, kategori shared.KategoriLab, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*HasilLaboratorium, error) {
+func (s *service) GetDetailHasilLab(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*HasilLaboratorium, error) {
 	var item *HasilLaboratorium
 	var err error
 
 	switch kategori {
 	case shared.KategoriLabPK:
-		item, err = s.repo.DetailHasilLabPK(ctx, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		item, err = s.repo.DetailHasilLabPK(ctx, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	case shared.KategoriLabPA:
-		item, err = s.repo.DetailHasilLabPA(ctx, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		item, err = s.repo.DetailHasilLabPA(ctx, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	case shared.KategoriLabMB:
-		item, err = s.repo.DetailHasilLabMB(ctx, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		item, err = s.repo.DetailHasilLabMB(ctx, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	}
 
 	if err != nil {
@@ -275,9 +285,37 @@ func (s *service) validasiStatusBayarMB(noPermintaan, aksi string, items []Pemer
 	return nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tanggalPermintaan, jamPermintaan string, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	exists, authorized, err := s.rawatJalanService.CekAksesKunjungan(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !exists {
+		return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+	}
+	if !authorized {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter string, cekAksesRalan bool, noRawat, tanggalPermintaan, jamPermintaan string, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
+		var notFound *apperror.NotFoundError
+		if errors.As(err, &notFound) {
+			return err
+		}
 		s.log.Error("Gagal mengambil data registrasi no_rawat '%s': %v", noRawat, err)
 		return err
 	}
@@ -287,6 +325,21 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 
 	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
 		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, permintaan laboratorium tidak dapat %s", aksi))
+	}
+
+	if cekAksesRalan && strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatJalan)) {
+		deskripsiAksi := "mengakses permintaan laboratorium"
+		switch aksi {
+		case "dibuat":
+			deskripsiAksi = "membuat permintaan laboratorium"
+		case "diubah":
+			deskripsiAksi = "mengubah permintaan laboratorium"
+		case "dihapus":
+			deskripsiAksi = "menghapus permintaan laboratorium"
+		}
+		if err := s.validasiAksesDokterRalan(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, deskripsiAksi); err != nil {
+			return err
+		}
 	}
 
 	if shared.IsPenjaminTerkunciSudahBayar(infoRegistrasi.StatusBayar, infoRegistrasi.KodePenjamin, s.kodePenjaminKunciBayar) {
@@ -311,9 +364,9 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		}
 
 		if waktuPermintaan.Before(waktuRegistrasi) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_permintaan": fmt.Sprintf("Waktu permintaan laboratorium (%s %s) tidak boleh sebelum waktu registrasi (%s %s)", tanggalPermintaan, jamPermintaan, tanggalRegistrasi, jamRegistrasi),
-			}
+			})
 		}
 	}
 
@@ -358,19 +411,19 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat, tang
 		}
 
 		if hasWaktuInput && waktuPermintaan.After(waktuKeluar) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_permintaan": fmt.Sprintf("Waktu permintaan laboratorium (%s %s) tidak boleh melebihi waktu pulang kamar inap (%s %s)", tanggalPermintaan, jamPermintaan, tglKeluar, jamKeluarNorm),
-			}
+			})
 		}
 
 		return nil
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
 	if time.Now().After(batasWaktu) {
 		return apperror.NewForbiddenError(
-			fmt.Sprintf("Permintaan laboratorium tidak dapat %s, melewati batas %d jam", aksi, s.maxEditJam),
-			fmt.Sprintf("Permintaan laboratorium no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
+			fmt.Sprintf("Permintaan laboratorium tidak dapat %s, melewati batas %d jam", aksi, s.maxEditRalanJam),
+			fmt.Sprintf("Permintaan laboratorium no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
 		)
 	}
 

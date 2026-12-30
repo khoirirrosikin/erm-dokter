@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"erm-dokter/internal/pkg/database"
 	"erm-dokter/internal/shared"
 )
+
+const maxRetryTxAttempts = 3
 
 var (
 	ErrReorderTidakLengkap    = errors.New("urutan item tidak mencakup seluruh data pada kunjungan")
@@ -23,7 +26,9 @@ type Repository interface {
 	GetProsedurByNoRawat(ctx context.Context, noRawat string, status shared.StatusLanjut) ([]ProsedurPasien, error)
 	GetRiwayatDiagnosaByListNoRawat(ctx context.Context, listNoRawat []string, status shared.StatusLanjut) ([]DiagnosaPasien, error)
 	GetRiwayatProsedurByListNoRawat(ctx context.Context, listNoRawat []string, status shared.StatusLanjut) ([]ProsedurPasien, error)
-	CekRiwayatPenyakit(ctx context.Context, listPastNoRawat []string, kodePenyakit string, status shared.StatusLanjut) (bool, error)
+	CekRiwayatPenyakit(ctx context.Context, listPastNoRawat []string, kodePenyakit string) (bool, error)
+	CountDiagnosa(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error)
+	CountProsedur(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error)
 	GetMaxPrioritasDiagnosa(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error)
 	GetMaxPrioritasProsedur(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error)
 	CekDuplikasiDiagnosa(ctx context.Context, noRawat string, kodePenyakit string, status shared.StatusLanjut) (bool, error)
@@ -260,23 +265,22 @@ func (r *repository) GetRiwayatProsedurByListNoRawat(ctx context.Context, listNo
 	return result, nil
 }
 
-func (r *repository) CekRiwayatPenyakit(ctx context.Context, listPastNoRawat []string, kodePenyakit string, status shared.StatusLanjut) (bool, error) {
+func (r *repository) CekRiwayatPenyakit(ctx context.Context, listPastNoRawat []string, kodePenyakit string) (bool, error) {
 	if len(listPastNoRawat) == 0 {
 		return false, nil
 	}
 
 	placeholders := make([]string, len(listPastNoRawat))
-	args := make([]any, len(listPastNoRawat)+2)
+	args := make([]any, len(listPastNoRawat)+1)
 	for i, nr := range listPastNoRawat {
 		placeholders[i] = "?"
 		args[i] = nr
 	}
 	args[len(listPastNoRawat)] = kodePenyakit
-	args[len(listPastNoRawat)+1] = string(status)
 
 	query := fmt.Sprintf(`
 		SELECT 1 FROM diagnosa_pasien
-		WHERE no_rawat IN (%s) AND kd_penyakit = ? AND status = ?
+		WHERE no_rawat IN (%s) AND kd_penyakit = ?
 		LIMIT 1
 	`, strings.Join(placeholders, ","))
 
@@ -289,6 +293,24 @@ func (r *repository) CekRiwayatPenyakit(ctx context.Context, listPastNoRawat []s
 		return false, err
 	}
 	return true, nil
+}
+
+func (r *repository) CountDiagnosa(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error) {
+	query := "SELECT COUNT(*) FROM diagnosa_pasien WHERE no_rawat = ? AND status = ?"
+	var total int
+	if err := r.db.QueryRowContext(ctx, query, noRawat, string(status)).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func (r *repository) CountProsedur(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error) {
+	query := "SELECT COUNT(*) FROM prosedur_pasien WHERE no_rawat = ? AND status = ?"
+	var total int
+	if err := r.db.QueryRowContext(ctx, query, noRawat, string(status)).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 func (r *repository) GetMaxPrioritasDiagnosa(ctx context.Context, noRawat string, status shared.StatusLanjut) (int, error) {
@@ -400,7 +422,43 @@ func normalizeOrderedKodeRows(ctx context.Context, tx *sql.Tx, table, codeCol, n
 	return nil
 }
 
+func isRetryableMySQLError(err error) bool {
+	return database.IsDeadlockOrLockTimeout(err) || database.IsDuplicateEntry(err)
+}
+
+func runTxWithRetry(ctx context.Context, fn func() error) error {
+	var lastErr error
+	for attempt := 1; attempt <= maxRetryTxAttempts; attempt++ {
+		if attempt > 1 {
+			backoff := time.Duration(10*attempt) * time.Millisecond
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		if !isRetryableMySQLError(err) {
+			return err
+		}
+		lastErr = err
+	}
+	return lastErr
+}
+
 func (r *repository) TambahDiagnosa(ctx context.Context, diagnosa DiagnosaPasien) error {
+	return runTxWithRetry(ctx, func() error {
+		return r.tambahDiagnosaOnce(ctx, diagnosa)
+	})
+}
+
+func (r *repository) tambahDiagnosaOnce(ctx context.Context, diagnosa DiagnosaPasien) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -460,6 +518,12 @@ func (r *repository) TambahDiagnosa(ctx context.Context, diagnosa DiagnosaPasien
 }
 
 func (r *repository) TambahProsedur(ctx context.Context, prosedur ProsedurPasien) error {
+	return runTxWithRetry(ctx, func() error {
+		return r.tambahProsedurOnce(ctx, prosedur)
+	})
+}
+
+func (r *repository) tambahProsedurOnce(ctx context.Context, prosedur ProsedurPasien) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -543,20 +607,28 @@ func (r *repository) UpdateDiagnosa(ctx context.Context, noRawat, kode string, s
 		return nil
 	}
 	if prioritas == nil {
-		res, err := r.db.ExecContext(
-			ctx,
-			"UPDATE diagnosa_pasien SET status_penyakit = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?",
-			statusPenyakit,
-			noRawat,
-			kode,
-			string(status),
-		)
-		if err != nil {
-			return err
-		}
-		return database.CheckRowsAffected(res)
+		return runTxWithRetry(ctx, func() error {
+			res, err := r.db.ExecContext(
+				ctx,
+				"UPDATE diagnosa_pasien SET status_penyakit = ? WHERE no_rawat = ? AND kd_penyakit = ? AND status = ?",
+				statusPenyakit,
+				noRawat,
+				kode,
+				string(status),
+			)
+			if err != nil {
+				return err
+			}
+			return database.CheckRowsAffected(res)
+		})
 	}
 
+	return runTxWithRetry(ctx, func() error {
+		return r.updateDiagnosaWithPrioritasOnce(ctx, noRawat, kode, status, *prioritas, statusPenyakit)
+	})
+}
+
+func (r *repository) updateDiagnosaWithPrioritasOnce(ctx context.Context, noRawat, kode string, status shared.StatusLanjut, targetPrioritas int, statusPenyakit string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -578,7 +650,7 @@ func (r *repository) UpdateDiagnosa(ctx context.Context, noRawat, kode string, s
 		return sql.ErrNoRows
 	}
 
-	finalOrder, targetPos := moveRowToPosition(existing, targetIdx, *prioritas)
+	finalOrder, targetPos := moveRowToPosition(existing, targetIdx, targetPrioritas)
 	for i, row := range finalOrder {
 		desired := i + 1
 		if i == targetPos-1 {
@@ -644,6 +716,12 @@ func (r *repository) UpdateDiagnosa(ctx context.Context, noRawat, kode string, s
 }
 
 func (r *repository) UpdateProsedur(ctx context.Context, noRawat, kode string, status shared.StatusLanjut, prioritas int) error {
+	return runTxWithRetry(ctx, func() error {
+		return r.updateProsedurOnce(ctx, noRawat, kode, status, prioritas)
+	})
+}
+
+func (r *repository) updateProsedurOnce(ctx context.Context, noRawat, kode string, status shared.StatusLanjut, prioritas int) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -713,6 +791,12 @@ func (r *repository) UpdateProsedur(ctx context.Context, noRawat, kode string, s
 }
 
 func (r *repository) HapusDiagnosa(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) error {
+	return runTxWithRetry(ctx, func() error {
+		return r.hapusDiagnosaOnce(ctx, noRawat, kode, status)
+	})
+}
+
+func (r *repository) hapusDiagnosaOnce(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -734,6 +818,12 @@ func (r *repository) HapusDiagnosa(ctx context.Context, noRawat, kode string, st
 }
 
 func (r *repository) HapusProsedur(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) error {
+	return runTxWithRetry(ctx, func() error {
+		return r.hapusProsedurOnce(ctx, noRawat, kode, status)
+	})
+}
+
+func (r *repository) hapusProsedurOnce(ctx context.Context, noRawat, kode string, status shared.StatusLanjut) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -755,6 +845,12 @@ func (r *repository) HapusProsedur(ctx context.Context, noRawat, kode string, st
 }
 
 func reorderTable(ctx context.Context, db *sql.DB, table, codeCol, noRawat string, status shared.StatusLanjut, items []ReorderItemRequest) error {
+	return runTxWithRetry(ctx, func() error {
+		return reorderTableOnce(ctx, db, table, codeCol, noRawat, status, items)
+	})
+}
+
+func reorderTableOnce(ctx context.Context, db *sql.DB, table, codeCol, noRawat string, status shared.StatusLanjut, items []ReorderItemRequest) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

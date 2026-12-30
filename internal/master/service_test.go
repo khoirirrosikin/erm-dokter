@@ -341,8 +341,9 @@ func TestMasterService_SyncICD(t *testing.T) {
 		t.Errorf("unexpected sync result: %+v", res)
 	}
 
-	repo.err = errors.New("db error")
-	_, err = svc.SyncICD(context.Background())
+	repoErr := &mockRepository{err: errors.New("db error")}
+	svcErr := master.NewService(repoErr, logger.New())
+	_, err = svcErr.SyncICD(context.Background())
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

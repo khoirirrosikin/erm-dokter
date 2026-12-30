@@ -29,7 +29,7 @@ func provideLaboratorium(
 		rawatJalanSvc,
 		rawatInapSvc,
 		tindakanSvc,
-		cfg.MaxEditRekamMedisJam,
+		resolveMaxEditRanapJam(cfg),
 		cfg.URLBerkasDigital,
 		cfg.KodeBerkasLabPK,
 		cfg.KodeBerkasLabPA,
@@ -37,5 +37,6 @@ func provideLaboratorium(
 		log,
 		cfg.KodePenjaminKunciBayar...,
 	)
+	svc.SetMaxEditRalanJam(resolveMaxEditRalanJam(cfg))
 	return laboratorium.NewHandler(svc, cfg.EncryptionKey)
 }

@@ -1,6 +1,7 @@
 package penilaianmedis
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,9 +50,12 @@ func TestOpsiReferensi(t *testing.T) {
 	if len(DaftarOpsiStatusFisik()) != 3 {
 		t.Errorf("expected 3 status fisik options, got %d", len(DaftarOpsiStatusFisik()))
 	}
+	if len(DaftarOpsiKontraksi()) != 2 {
+		t.Errorf("expected 2 kontraksi options, got %d", len(DaftarOpsiKontraksi()))
+	}
 
 	ref := GetReferensiPenilaianMedis()
-	if len(ref.Anamnesis) != 2 || len(ref.Keadaan) != 4 || len(ref.Kesadaran) != 5 || len(ref.StatusFisik) != 3 {
+	if len(ref.Anamnesis) != 2 || len(ref.Keadaan) != 4 || len(ref.Kesadaran) != 5 || len(ref.StatusFisik) != 3 || len(ref.Kontraksi) != 2 {
 		t.Errorf("unexpected global referensi struct counts: %+v", ref)
 	}
 }
@@ -105,16 +109,16 @@ func TestSimpanPenilaianMedisRalanRequest_Validation_RequiredFields(t *testing.T
 	if errs == nil {
 		t.Fatal("expected validation errors, got nil")
 	}
-	if _, exists := errs["no_rawat"]; !exists {
+	if _, exists := errs.Fields["no_rawat"]; !exists {
 		t.Error("expected error on no_rawat")
 	}
-	if _, exists := errs["keluhan_utama"]; !exists {
+	if _, exists := errs.Fields["keluhan_utama"]; !exists {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, exists := errs["diagnosis"]; !exists {
+	if _, exists := errs.Fields["diagnosis"]; !exists {
 		t.Error("expected error on diagnosis")
 	}
-	if _, exists := errs["tata_laksana"]; !exists {
+	if _, exists := errs.Fields["tata_laksana"]; !exists {
 		t.Error("expected error on tata_laksana")
 	}
 
@@ -130,7 +134,7 @@ func TestSimpanPenilaianMedisRalanRequest_Validation_RequiredFields(t *testing.T
 	}
 	req.Sanitize()
 	errs = req.Validate()
-	if errs == nil || errs["hubungan"] == "" {
+	if errs == nil || errs.Fields["hubungan"] == "" {
 		t.Errorf("expected error on hubungan for Alloanamnesis, got: %+v", errs)
 	}
 
@@ -155,14 +159,14 @@ func TestSimpanPenilaianMedisRalanRequest_Validation_TTV(t *testing.T) {
 	}
 	req.Sanitize()
 	errs := req.Validate()
-	if errs == nil || errs["tensi"] == "" {
+	if errs == nil || errs.Fields["tensi"] == "" {
 		t.Errorf("expected error on invalid tensi format, got: %+v", errs)
 	}
 
 	req.Tensi = "80/120"
 	req.Sanitize()
 	errs = req.Validate()
-	if errs == nil || errs["tensi"] == "" {
+	if errs == nil || errs.Fields["tensi"] == "" {
 		t.Errorf("expected error when sistolik <= diastolik, got: %+v", errs)
 	}
 
@@ -170,7 +174,7 @@ func TestSimpanPenilaianMedisRalanRequest_Validation_TTV(t *testing.T) {
 	req.SuhuTubuh = "10.0"
 	req.Sanitize()
 	errs = req.Validate()
-	if errs == nil || errs["suhu_tubuh"] == "" {
+	if errs == nil || errs.Fields["suhu_tubuh"] == "" {
 		t.Errorf("expected error on out of range suhu_tubuh, got: %+v", errs)
 	}
 
@@ -200,7 +204,7 @@ func TestSimpanPenilaianMedisRalanRequest_Validation_TanggalPenilaian(t *testing
 	}
 	req.Sanitize()
 	errs := req.Validate()
-	if errs == nil || errs["tanggal_penilaian"] == "" {
+	if errs == nil || errs.Fields["tanggal_penilaian"] == "" {
 		t.Errorf("expected error on invalid tanggal_penilaian format, got: %+v", errs)
 	}
 
@@ -208,7 +212,7 @@ func TestSimpanPenilaianMedisRalanRequest_Validation_TanggalPenilaian(t *testing
 	req.TanggalPenilaian = future
 	req.Sanitize()
 	errs = req.Validate()
-	if errs == nil || errs["tanggal_penilaian"] == "" {
+	if errs == nil || errs.Fields["tanggal_penilaian"] == "" {
 		t.Errorf("expected error on future tanggal_penilaian, got: %+v", errs)
 	}
 
@@ -226,10 +230,10 @@ func TestUpdatePenilaianMedisRalanRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors for empty update request")
 	}
-	if _, exists := errs["keluhan_utama"]; !exists {
+	if _, exists := errs.Fields["keluhan_utama"]; !exists {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, exists := errs["no_rawat"]; exists {
+	if _, exists := errs.Fields["no_rawat"]; exists {
 		t.Error("did not expect error on no_rawat for UpdatePenilaianMedisRalanRequest")
 	}
 
@@ -293,16 +297,16 @@ func TestSimpanPenilaianMedisIGDRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors on empty IGD request, got nil")
 	}
-	if _, exists := errs["no_rawat"]; !exists {
+	if _, exists := errs.Fields["no_rawat"]; !exists {
 		t.Error("expected error on no_rawat")
 	}
-	if _, exists := errs["keluhan_utama"]; !exists {
+	if _, exists := errs.Fields["keluhan_utama"]; !exists {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, exists := errs["diagnosis"]; !exists {
+	if _, exists := errs.Fields["diagnosis"]; !exists {
 		t.Error("expected error on diagnosis")
 	}
-	if _, exists := errs["tata_laksana"]; !exists {
+	if _, exists := errs.Fields["tata_laksana"]; !exists {
 		t.Error("expected error on tata_laksana")
 	}
 
@@ -403,16 +407,16 @@ func TestSimpanPenilaianMedisRanapRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors for empty request, got nil")
 	}
-	if _, exists := errs["no_rawat"]; !exists {
+	if _, exists := errs.Fields["no_rawat"]; !exists {
 		t.Error("expected error on no_rawat")
 	}
-	if _, exists := errs["keluhan_utama"]; !exists {
+	if _, exists := errs.Fields["keluhan_utama"]; !exists {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, exists := errs["diagnosis"]; !exists {
+	if _, exists := errs.Fields["diagnosis"]; !exists {
 		t.Error("expected error on diagnosis")
 	}
-	if _, exists := errs["tata_laksana"]; !exists {
+	if _, exists := errs.Fields["tata_laksana"]; !exists {
 		t.Error("expected error on tata_laksana")
 	}
 
@@ -523,16 +527,16 @@ func TestSimpanPenilaianMedisRalanKandunganRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors for empty request, got nil")
 	}
-	if _, exists := errs["no_rawat"]; !exists {
+	if _, exists := errs.Fields["no_rawat"]; !exists {
 		t.Error("expected error on no_rawat")
 	}
-	if _, exists := errs["keluhan_utama"]; !exists {
+	if _, exists := errs.Fields["keluhan_utama"]; !exists {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, exists := errs["diagnosis"]; !exists {
+	if _, exists := errs.Fields["diagnosis"]; !exists {
 		t.Error("expected error on diagnosis")
 	}
-	if _, exists := errs["tata_laksana"]; !exists {
+	if _, exists := errs.Fields["tata_laksana"]; !exists {
 		t.Error("expected error on tata_laksana")
 	}
 
@@ -547,7 +551,7 @@ func TestSimpanPenilaianMedisRalanKandunganRequest_Validation(t *testing.T) {
 	}
 	req.Sanitize()
 	errs = req.Validate()
-	if errs == nil || errs["kontraksi"] == "" {
+	if errs == nil || errs.Fields["kontraksi"] == "" {
 		t.Errorf("expected error on invalid kontraksi, got: %+v", errs)
 	}
 
@@ -641,16 +645,16 @@ func TestSimpanPenilaianMedisRanapKandunganRequest_Validation(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation errors for empty request, got nil")
 	}
-	if _, exists := errs["no_rawat"]; !exists {
+	if _, exists := errs.Fields["no_rawat"]; !exists {
 		t.Error("expected error on no_rawat")
 	}
-	if _, exists := errs["keluhan_utama"]; !exists {
+	if _, exists := errs.Fields["keluhan_utama"]; !exists {
 		t.Error("expected error on keluhan_utama")
 	}
-	if _, exists := errs["diagnosis"]; !exists {
+	if _, exists := errs.Fields["diagnosis"]; !exists {
 		t.Error("expected error on diagnosis")
 	}
-	if _, exists := errs["tata_laksana"]; !exists {
+	if _, exists := errs.Fields["tata_laksana"]; !exists {
 		t.Error("expected error on tata_laksana")
 	}
 
@@ -665,7 +669,7 @@ func TestSimpanPenilaianMedisRanapKandunganRequest_Validation(t *testing.T) {
 	}
 	req.Sanitize()
 	errs = req.Validate()
-	if errs == nil || errs["kontraksi"] == "" {
+	if errs == nil || errs.Fields["kontraksi"] == "" {
 		t.Errorf("expected error on invalid kontraksi, got: %+v", errs)
 	}
 
@@ -762,7 +766,37 @@ func TestPenilaianMedis_Bug35_UpdateOmitsTanggalAndClockSkew(t *testing.T) {
 
 	skewTooFar := skewOK
 	skewTooFar.TanggalPenilaian = time.Now().Add(10 * time.Minute).Format("2006-01-02 15:04:05")
-	if errs := skewTooFar.Validate(); errs == nil || errs["tanggal_penilaian"] == "" {
+	if errs := skewTooFar.Validate(); errs == nil || errs.Fields["tanggal_penilaian"] == "" {
 		t.Fatalf("expected +10m beyond clock-skew tolerance to fail, got %+v", errs)
+	}
+}
+
+func TestValidateTTV_RejectsNaNAndInfAndRepositoriesUseLeftJoinDokter(t *testing.T) {
+	for _, bad := range []string{"NaN", "nan", "Inf", "+Inf", "-Inf"} {
+		if msg := validateSuhuTubuh(bad); msg == "" {
+			t.Errorf("expected validateSuhuTubuh(%q) to fail", bad)
+		}
+		if msg := validateTinggiBadan(bad); msg == "" {
+			t.Errorf("expected validateTinggiBadan(%q) to fail", bad)
+		}
+		if msg := validateBeratBadan(bad); msg == "" {
+			t.Errorf("expected validateBeratBadan(%q) to fail", bad)
+		}
+	}
+
+	queries := map[string]string{
+		"ralan":           selectPenilaianMedisRalan,
+		"igd":             selectPenilaianMedisIGD,
+		"ralan_kandungan": selectPenilaianMedisRalanKandungan,
+		"ranap":           selectPenilaianMedisRanap,
+		"ranap_kandungan": selectPenilaianMedisRanapKandungan,
+	}
+	for name, q := range queries {
+		if !strings.Contains(q, "LEFT JOIN dokter") {
+			t.Errorf("expected %s query to use LEFT JOIN dokter", name)
+		}
+		if strings.Contains(q, "INNER JOIN dokter") {
+			t.Errorf("expected %s query not to use INNER JOIN dokter", name)
+		}
 	}
 }

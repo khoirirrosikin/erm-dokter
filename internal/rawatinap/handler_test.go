@@ -60,6 +60,10 @@ func (m *mockRawatInapService) GetWaktuKeluarTerakhir(ctx context.Context, noRaw
 	return "", "", nil
 }
 
+func (m *mockRawatInapService) CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+	return false, nil
+}
+
 func authMwForTest(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), middleware.UserClaimKey, &token.Claims{KodeDokter: "DR01"})
@@ -279,6 +283,10 @@ func TestRawatInapHandler_DetailPasienRawatInap(t *testing.T) {
 		}
 		if item.NoRekamMedis != "123456" {
 			t.Errorf("expected formatted NoRekamMedis 123456, got %s", item.NoRekamMedis)
+		}
+
+		if item.Id != encId {
+			t.Errorf("expected path token id to be preserved, got %q want %q", item.Id, encId)
 		}
 
 		decId, err := crypto.Decrypt(item.Id, testEncKey)

@@ -5,15 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
 	"erm-dokter/internal/shared"
+	"erm-dokter/internal/shared/apperror"
 	"erm-dokter/internal/shared/formatter"
 )
 
 type Repository interface {
 	CekStatusKamarInap(ctx context.Context, noRawat string) (isKamarAktif bool, hasRecordKamar bool, err error)
+	CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error)
 	GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (tanggalKeluar string, jamKeluar string, err error)
 	GetKelasRawat(ctx context.Context, noRawat string) (string, error)
 	DaftarPasienRawatInap(ctx context.Context, kodeDokterLogin string, filter FilterPasienRawatInap) ([]KunjunganRawatInap, int, error)
@@ -35,7 +38,7 @@ func (r *repository) CekStatusKamarInap(ctx context.Context, noRawat string) (bo
 		SELECT
 			COUNT(*) > 0 AS has_record,
 			COALESCE(SUM(CASE
-				WHEN (stts_pulang = '-' OR stts_pulang IS NULL)
+				WHEN stts_pulang IN ('-', '')
 				 AND (tgl_keluar IS NULL OR tgl_keluar < '1000-01-01')
 				THEN 1 ELSE 0 END), 0) > 0 AS is_aktif
 		FROM kamar_inap
@@ -53,6 +56,29 @@ func (r *repository) CekStatusKamarInap(ctx context.Context, noRawat string) (bo
 	return isAktif, hasRecord, nil
 }
 
+const existsAksesKunjunganRanap = `
+	SELECT (
+		EXISTS(SELECT 1 FROM dpjp_ranap WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)
+		OR EXISTS(SELECT 1 FROM reg_periksa WHERE no_rawat = ? AND kd_dokter = ? LIMIT 1)
+	)
+`
+
+func (r *repository) CekAksesKunjunganRanap(ctx context.Context, noRawat, kodeDokter string) (bool, error) {
+	noRawat = strings.TrimSpace(noRawat)
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if noRawat == "" || kodeDokter == "" {
+		return false, nil
+	}
+
+	var allowed int
+	err := r.db.QueryRowContext(ctx, existsAksesKunjunganRanap, noRawat, kodeDokter, noRawat, kodeDokter).Scan(&allowed)
+	if err != nil {
+		return false, fmt.Errorf("gagal memeriksa akses kunjungan rawat inap: %w", err)
+	}
+
+	return allowed > 0, nil
+}
+
 func (r *repository) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string) (string, string, error) {
 	query := `
 		SELECT
@@ -62,7 +88,7 @@ func (r *repository) GetWaktuKeluarTerakhir(ctx context.Context, noRawat string)
 		WHERE ki.no_rawat = ?
 		  AND ki.tgl_keluar >= '1000-01-01'
 		ORDER BY
-			(COALESCE(ki.stts_pulang, '-') <> 'Pindah Kamar') DESC,
+			(COALESCE(NULLIF(ki.stts_pulang, ''), '-') <> 'Pindah Kamar') DESC,
 			ki.tgl_keluar DESC,
 			ki.jam_keluar DESC,
 			ki.tgl_masuk DESC,
@@ -91,7 +117,7 @@ func (r *repository) GetKelasRawat(ctx context.Context, noRawat string) (string,
 		FROM kamar_inap ki
 		LEFT JOIN kamar k ON ki.kd_kamar = k.kd_kamar
 		WHERE ki.no_rawat = ?
-		ORDER BY (COALESCE(ki.stts_pulang, '-') = '-') DESC, ki.tgl_masuk DESC, ki.jam_masuk DESC
+		ORDER BY (COALESCE(NULLIF(ki.stts_pulang, ''), '-') = '-') DESC, ki.tgl_masuk DESC, ki.jam_masuk DESC
 		LIMIT 1
 	`
 	var kelas string
@@ -106,8 +132,8 @@ func (r *repository) GetKelasRawat(ctx context.Context, noRawat string) (string,
 }
 
 const (
-	sqlKamarInapAktif = "(ki.stts_pulang = '-' OR ki.stts_pulang IS NULL) AND (ki.tgl_keluar IS NULL OR ki.tgl_keluar < '1000-01-01')"
-	sqlKamarInapKRS   = "ki.stts_pulang NOT IN ('-', 'Pindah Kamar') AND ki.tgl_keluar >= '1000-01-01'"
+	sqlKamarInapAktif = "ki.stts_pulang IN ('-', '') AND (ki.tgl_keluar IS NULL OR ki.tgl_keluar < '1000-01-01')"
+	sqlKamarInapKRS   = "ki.stts_pulang NOT IN ('-', '', 'Pindah Kamar') AND ki.tgl_keluar >= '1000-01-01'"
 )
 
 const selectPasienRawatInap = `
@@ -129,7 +155,7 @@ const selectPasienRawatInap = `
 		COALESCE(ki.jam_masuk, '') AS jam_masuk,
 		DATE_FORMAT(ki.tgl_keluar, '%Y-%m-%d') AS tanggal_keluar,
 		ki.jam_keluar,
-		COALESCE(ki.stts_pulang, '-') AS status_pulang,
+		COALESCE(NULLIF(ki.stts_pulang, ''), '-') AS status_pulang,
 		CAST(ROUND(COALESCE(ki.lama, 0)) AS SIGNED) AS lama_inap,
 		COALESCE(rp.kd_pj, '') AS kode_penjamin,
 		COALESCE(pj.png_jawab, '') AS nama_penjamin,
@@ -558,11 +584,16 @@ func (r *repository) scanPasienRows(ctx context.Context, query string, args []an
 func (r *repository) DaftarPasienRawatInap(ctx context.Context, kodeDokterLogin string, filter FilterPasienRawatInap) ([]KunjunganRawatInap, int, error) {
 	limit := filter.Limit
 	if limit <= 0 {
-		limit = 20
+		limit = DefaultLimitRanap
+	} else if limit > MaxLimitRanap {
+		limit = MaxLimitRanap
 	}
 	offset := filter.Offset()
 	if offset < 0 {
 		offset = 0
+	}
+	if offset > MaxOffsetRanap {
+		return nil, 0, apperror.NewBusinessError("Halaman yang diminta melebihi batas maksimum paginasi rawat inap")
 	}
 
 	conditions, whereArgs := r.buildFilterConditions(kodeDokterLogin, filter)
@@ -616,7 +647,7 @@ func (r *repository) DaftarPasienRawatInap(ctx context.Context, kodeDokterLogin 
 	if err != nil {
 		return nil, 0, err
 	}
-	if len(list) > 0 && offset+len(list) > total {
+	if len(list) > 0 && offset <= math.MaxInt-len(list) && offset+len(list) > total {
 		total = offset + len(list)
 	}
 

@@ -13,6 +13,7 @@ import (
 	"erm-dokter/internal/pkg/crypto"
 	"erm-dokter/internal/pkg/token"
 	"erm-dokter/internal/shared"
+	"erm-dokter/internal/shared/apperror"
 )
 
 const testEncKey = "bafaa956-751d-4f59-98cc-574ee9dfe9f6"
@@ -209,6 +210,27 @@ func TestPasienHandler_RiwayatKunjungan(t *testing.T) {
 			if rr.Code != http.StatusBadRequest {
 				t.Fatalf("expected status 400 for tanggal=%s, got %d", badTanggal, rr.Code)
 			}
+		}
+	})
+
+	t.Run("NotFoundError from service returns 404", func(t *testing.T) {
+		mockSvc := &mockPasienService{
+			riwayatKunjunganPasienFn: func(ctx context.Context, noRM string, filter pasien.FilterRiwayatKunjungan) ([]pasien.RiwayatKunjungan, shared.PaginationMeta, error) {
+				return nil, shared.PaginationMeta{}, apperror.NewNotFoundError("Data pasien tidak ditemukan")
+			},
+		}
+
+		handler := pasien.NewHandler(mockSvc, testEncKey)
+		mux := http.NewServeMux()
+		handler.RegisterRoutes(mux, authMwForTest, noOpMw)
+
+		encPasien, _ := crypto.Encrypt("999999", testEncKey)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/pasien/"+encPasien+"/riwayat-kunjungan", nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("expected status 404 for unknown patient, got %d", rr.Code)
 		}
 	})
 

@@ -123,12 +123,12 @@ type TambahDiagnosaRequest struct {
 }
 
 func (r *TambahDiagnosaRequest) Sanitize() {
-	r.Kode = strings.TrimSpace(r.Kode)
+	r.Kode = strings.ToUpper(strings.TrimSpace(r.Kode))
 	r.StatusPenyakit = strings.TrimSpace(r.StatusPenyakit)
 }
 
-func (r *TambahDiagnosaRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *TambahDiagnosaRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.Kode == "" {
 		errs["kode"] = "Kode ICD-10 wajib diisi"
@@ -147,7 +147,7 @@ func (r *TambahDiagnosaRequest) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -161,8 +161,8 @@ func (r *UpdateDiagnosaRequest) Sanitize() {
 	r.StatusPenyakit = strings.TrimSpace(r.StatusPenyakit)
 }
 
-func (r *UpdateDiagnosaRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *UpdateDiagnosaRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.Prioritas == nil && r.StatusPenyakit == "" {
 		errs["payload"] = "Minimal salah satu dari prioritas atau status_penyakit harus diisi"
@@ -181,7 +181,7 @@ func (r *UpdateDiagnosaRequest) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -192,11 +192,11 @@ type TambahProsedurRequest struct {
 }
 
 func (r *TambahProsedurRequest) Sanitize() {
-	r.Kode = strings.TrimSpace(r.Kode)
+	r.Kode = strings.ToUpper(strings.TrimSpace(r.Kode))
 }
 
-func (r *TambahProsedurRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *TambahProsedurRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.Kode == "" {
 		errs["kode"] = "Kode ICD-9 wajib diisi"
@@ -211,7 +211,7 @@ func (r *TambahProsedurRequest) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -223,8 +223,8 @@ type UpdateProsedurRequest struct {
 func (r *UpdateProsedurRequest) Sanitize() {
 }
 
-func (r *UpdateProsedurRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *UpdateProsedurRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if r.Prioritas == nil {
 		errs["prioritas"] = "Prioritas wajib diisi"
@@ -235,7 +235,7 @@ func (r *UpdateProsedurRequest) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -253,20 +253,20 @@ type ReorderRequest struct {
 func (r *ReorderRequest) Sanitize() {
 	for i := range r.Items {
 		r.Items[i].Id = strings.TrimSpace(r.Items[i].Id)
-		r.Items[i].Kode = strings.TrimSpace(r.Items[i].Kode)
+		r.Items[i].Kode = strings.ToUpper(strings.TrimSpace(r.Items[i].Kode))
 	}
 }
 
-func (r *ReorderRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *ReorderRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if len(r.Items) == 0 {
 		errs["items"] = "Daftar urutan items tidak boleh kosong"
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	if len(r.Items) > 127 {
 		errs["items"] = "Jumlah urutan items maksimal 127"
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 
 	seenKey := make(map[string]bool, len(r.Items))
@@ -301,7 +301,7 @@ func (r *ReorderRequest) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -312,25 +312,16 @@ type SimulasiEklaimRequest struct {
 }
 
 func (r *SimulasiEklaimRequest) Sanitize() {
-	var cleanDiagnosa []string
-	for _, d := range r.Diagnosa {
-		if trimmed := strings.TrimSpace(d); trimmed != "" {
-			cleanDiagnosa = append(cleanDiagnosa, trimmed)
-		}
+	for i, d := range r.Diagnosa {
+		r.Diagnosa[i] = strings.ToUpper(strings.TrimSpace(d))
 	}
-	r.Diagnosa = cleanDiagnosa
-
-	var cleanProsedur []string
-	for _, p := range r.Prosedur {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			cleanProsedur = append(cleanProsedur, trimmed)
-		}
+	for i, p := range r.Prosedur {
+		r.Prosedur[i] = strings.ToUpper(strings.TrimSpace(p))
 	}
-	r.Prosedur = cleanProsedur
 }
 
-func (r *SimulasiEklaimRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (r *SimulasiEklaimRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	for i, d := range r.Diagnosa {
 		if strings.TrimSpace(d) == "" {
@@ -345,7 +336,7 @@ func (r *SimulasiEklaimRequest) Validate() apperror.ValidationError {
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

@@ -394,6 +394,11 @@ func (r *repository) SimpanResumePasienRanap(ctx context.Context, noRawat, kodeD
 			?, ?
 		)
 	`
+	waktuKontrolDB := req.WaktuKontrol
+	if strings.TrimSpace(waktuKontrolDB) == "" {
+		waktuKontrolDB = "0000-00-00 00:00:00"
+	}
+
 	_, err := r.db.ExecContext(
 		ctx,
 		query,
@@ -436,7 +441,7 @@ func (r *repository) SimpanResumePasienRanap(ctx context.Context, noRawat, kodeD
 		req.KeteranganKeadaanPulang,
 		string(req.Dilanjutkan),
 		req.KeteranganDilanjutkan,
-		req.WaktuKontrol,
+		waktuKontrolDB,
 		req.ObatPulang,
 	)
 	if err != nil {
@@ -460,6 +465,11 @@ func (r *repository) UpdateResumePasienRanap(ctx context.Context, noRawat string
 			kontrol = ?, obat_pulang = ?
 		WHERE no_rawat = ?
 	`
+	waktuKontrolDB := req.WaktuKontrol
+	if strings.TrimSpace(waktuKontrolDB) == "" {
+		waktuKontrolDB = "0000-00-00 00:00:00"
+	}
+
 	res, err := r.db.ExecContext(
 		ctx,
 		query,
@@ -500,7 +510,7 @@ func (r *repository) UpdateResumePasienRanap(ctx context.Context, noRawat string
 		req.KeteranganKeadaanPulang,
 		string(req.Dilanjutkan),
 		req.KeteranganDilanjutkan,
-		req.WaktuKontrol,
+		waktuKontrolDB,
 		req.ObatPulang,
 		noRawat,
 	)

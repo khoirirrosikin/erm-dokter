@@ -69,4 +69,34 @@ func TestResponseHelpers(t *testing.T) {
 			t.Error("Expected error field in response")
 		}
 	})
+
+	t.Run("SuccessWithNullData", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		response.SuccessWithNullData(rr, http.StatusOK, "Data kosong")
+
+		if rr.Code != http.StatusOK {
+			t.Errorf("Expected status 200, got %d", rr.Code)
+		}
+		if ct := rr.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("Expected Content-Type application/json, got %q", ct)
+		}
+		if msgHdr := rr.Header().Get("X-Log-Message"); msgHdr != "Data kosong" {
+			t.Errorf("Expected X-Log-Message 'Data kosong', got %q", msgHdr)
+		}
+
+		var raw map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("Failed to unmarshal JSON: %v", err)
+		}
+		dataVal, exists := raw["data"]
+		if !exists {
+			t.Fatalf("Expected key 'data' to always be present in JSON: %s", rr.Body.String())
+		}
+		if dataVal != nil {
+			t.Errorf("Expected 'data' to be null, got %v", dataVal)
+		}
+		if raw["success"] != true || raw["message"] != "Data kosong" {
+			t.Errorf("Unexpected payload: %+v", raw)
+		}
+	})
 }

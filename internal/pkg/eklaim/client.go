@@ -140,8 +140,15 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 		},
 	}
 
-	if _, err := c.sendRequest(ctx, newClaimReq); err != nil {
+	newClaimResp, err := c.sendRequest(ctx, newClaimReq)
+	if err != nil {
 		return nil, fmt.Errorf("gagal membuat klaim simulasi E-Klaim: %w", err)
+	}
+	if !isWSResponseOK(newClaimResp) {
+		return nil, &UpstreamError{
+			Method:  "new_claim",
+			Message: strings.TrimSpace(newClaimResp.Metadata.Message),
+		}
 	}
 
 	defer func() {
@@ -238,7 +245,7 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 		return nil, fmt.Errorf("gagal set data klaim E-Klaim: %w", err)
 	}
 
-	if setClaimResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(setClaimResp.Metadata.Message), "ok") {
+	if !isWSResponseOK(setClaimResp) {
 		return nil, &UpstreamError{
 			Method:  "set_claim_data",
 			Message: strings.TrimSpace(setClaimResp.Metadata.Message),
@@ -261,7 +268,7 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 		return nil, fmt.Errorf("gagal set diagnosa INACBG E-Klaim: %w", err)
 	}
 
-	if diagnosaResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(diagnosaResp.Metadata.Message), "ok") {
+	if !isWSResponseOK(diagnosaResp) {
 		return nil, &UpstreamError{
 			Method:  "idrg_diagnosa_set",
 			Message: strings.TrimSpace(diagnosaResp.Metadata.Message),
@@ -285,7 +292,7 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 			return nil, fmt.Errorf("gagal set prosedur INACBG E-Klaim: %w", err)
 		}
 
-		if procedureResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(procedureResp.Metadata.Message), "ok") {
+		if !isWSResponseOK(procedureResp) {
 			return nil, &UpstreamError{
 				Method:  "idrg_procedure_set",
 				Message: strings.TrimSpace(procedureResp.Metadata.Message),
@@ -309,7 +316,7 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 		return nil, fmt.Errorf("gagal mengeksekusi grouper E-Klaim: %w", err)
 	}
 
-	if grouperResp.Metadata.Message != "Ok" && !strings.Contains(strings.ToLower(grouperResp.Metadata.Message), "ok") {
+	if !isWSResponseOK(grouperResp) {
 		return nil, &UpstreamError{
 			Method:  "grouper",
 			Message: strings.TrimSpace(grouperResp.Metadata.Message),
@@ -317,6 +324,39 @@ func (c *client) SimulasiGrouper(ctx context.Context, param ParameterSimulasi) (
 	}
 
 	return c.parseGrouperResult(grouperResp, jenisRawat)
+}
+
+func isWSResponseOK(resp *wsResponse) bool {
+	if resp == nil {
+		return false
+	}
+	switch code := resp.Metadata.Code.(type) {
+	case nil:
+		// Lanjut ke fallback cek message hanya jika metadata.code tidak disetel.
+	case int:
+		return code == 200
+	case int32:
+		return code == 200
+	case int64:
+		return code == 200
+	case float64:
+		return code == 200
+	case float32:
+		return code == 200
+	case json.Number:
+		trimmed := strings.TrimSpace(code.String())
+		if trimmed != "" {
+			return trimmed == "200"
+		}
+	case string:
+		trimmed := strings.TrimSpace(code)
+		if trimmed != "" {
+			return trimmed == "200"
+		}
+	default:
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(resp.Metadata.Message), "ok")
 }
 
 type wsResponse struct {
@@ -415,7 +455,9 @@ func (c *client) sendRequest(ctx context.Context, payload any) (*wsResponse, err
 	decrypted, err := Decrypt(string(respBody), c.encryptionKey)
 	if err != nil {
 		var rawErr wsResponse
-		if jsonErr := json.Unmarshal(respBody, &rawErr); jsonErr == nil && rawErr.Metadata.Message != "" {
+		if jsonErr := json.Unmarshal(respBody, &rawErr); jsonErr == nil &&
+			strings.TrimSpace(rawErr.Metadata.Message) != "" &&
+			!isWSResponseOK(&rawErr) {
 			return &rawErr, nil
 		}
 		preview := strings.TrimSpace(string(respBody))

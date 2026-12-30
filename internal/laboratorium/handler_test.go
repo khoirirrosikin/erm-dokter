@@ -22,7 +22,7 @@ const testEncryptionKey = "bafaa956-751d-4f59-98cc-574ee9dfe9f6"
 type mockService struct {
 	getRiwayatLabKunjunganFn        func(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) (*laboratorium.HasilLaboratoriumKunjungan, shared.PaginationMeta, error)
 	getRiwayatLabPasienFn           func(ctx context.Context, kategori shared.KategoriLab, noRM string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.HasilLaboratorium, shared.PaginationMeta, error)
-	getDetailHasilLabFn             func(ctx context.Context, kategori shared.KategoriLab, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
+	getDetailHasilLabFn             func(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error)
 	simpanPermintaanLabPKFn         func(ctx context.Context, kodeDokterLogin string, statusLanjut shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPKRequest) (*laboratorium.DetailPermintaanLabPK, error)
 	getDaftarPermintaanLabPKFn      func(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut) ([]laboratorium.PermintaanLabPK, error)
 	getRiwayatPermintaanLabPKByRMFn func(ctx context.Context, noRM string, statusLanjut shared.StatusLanjut, filter laboratorium.FilterRiwayatLab) ([]laboratorium.PermintaanLabPK, shared.PaginationMeta, error)
@@ -59,9 +59,9 @@ func (m *mockService) GetRiwayatLabPasien(ctx context.Context, kategori shared.K
 	return nil, shared.PaginationMeta{}, nil
 }
 
-func (m *mockService) GetDetailHasilLab(ctx context.Context, kategori shared.KategoriLab, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+func (m *mockService) GetDetailHasilLab(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 	if m.getDetailHasilLabFn != nil {
-		return m.getDetailHasilLabFn(ctx, kategori, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+		return m.getDetailHasilLabFn(ctx, kategori, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	}
 	return nil, nil
 }
@@ -191,6 +191,8 @@ func (m *mockService) UpdatePermintaanLabMB(ctx context.Context, kodeDokterLogin
 	}
 	return nil, nil
 }
+
+func (m *mockService) SetMaxEditRalanJam(jam int) {}
 
 func authMiddlewareForTest(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +339,7 @@ func TestHandler_DetailHasilLab_Success(t *testing.T) {
 	encHasil, _ := crypto.Encrypt("2026/04/22/000001~LAB001~2026-04-22~10:00:00", testEncryptionKey)
 
 	mockSvc := &mockService{
-		getDetailHasilLabFn: func(ctx context.Context, kategori shared.KategoriLab, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
+		getDetailHasilLabFn: func(ctx context.Context, kategori shared.KategoriLab, noRawat string, statusLanjut shared.StatusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa string) (*laboratorium.HasilLaboratorium, error) {
 			return &laboratorium.HasilLaboratorium{
 				NoRawat:        noRawat,
 				KodeTindakan:   kodeTindakan,
@@ -1314,4 +1316,131 @@ func TestHandler_SimpanPermintaanLab_DuplicateDecryptedItems(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandler_Laboratorium_Batch4Hardening(t *testing.T) {
+	noRawat := "2026/04/22/000001"
+	encKunjungan, _ := crypto.Encrypt(noRawat, testEncryptionKey)
+	encPermintaan, _ := crypto.Encrypt("PK202604220001", testEncryptionKey)
+	encTindakan, _ := crypto.Encrypt("LAB01", testEncryptionKey)
+	noOpMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+
+	t.Run("DetailHasilLab meneruskan status_lanjut, menolak segmen kosong, dan mempertahankan token path", func(t *testing.T) {
+		var capturedStatus shared.StatusLanjut
+		encHasilValid, _ := crypto.Encrypt(noRawat+"~LAB01~2026-04-22~10:00:00", testEncryptionKey)
+		encHasilEmptySeg, _ := crypto.Encrypt(noRawat+"~~2026-04-22~10:00:00", testEncryptionKey)
+
+		mockSvc := &mockService{
+			getDetailHasilLabFn: func(ctx context.Context, kat shared.KategoriLab, nr string, st shared.StatusLanjut, kd, tgl, jam string) (*laboratorium.HasilLaboratorium, error) {
+				capturedStatus = st
+				return &laboratorium.HasilLaboratorium{
+					NoRawat:        nr,
+					KodeTindakan:   kd,
+					Kategori:       string(kat),
+					Status:         string(st),
+					TanggalPeriksa: tgl,
+					JamPeriksa:     jam,
+				}, nil
+			},
+		}
+		mux := http.NewServeMux()
+		laboratorium.NewHandler(mockSvc, testEncryptionKey).RegisterRoutes(mux, authMiddlewareForTest, noOpMw)
+
+		// Empty segment rejected 400
+		reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/laboratorium/pk/hasil/ralan/"+encKunjungan+"/"+encHasilEmptySeg, nil)
+		rrBad := httptest.NewRecorder()
+		mux.ServeHTTP(rrBad, reqBad)
+		if rrBad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for empty composite segment, got %d: %s", rrBad.Code, rrBad.Body.String())
+		}
+
+		// Valid passes status_lanjut and preserves id_hasil
+		reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/laboratorium/pk/hasil/ranap/"+encKunjungan+"/"+encHasilValid, nil)
+		rrOK := httptest.NewRecorder()
+		mux.ServeHTTP(rrOK, reqOK)
+		if rrOK.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rrOK.Code, rrOK.Body.String())
+		}
+		if capturedStatus != shared.StatusLanjutRawatInap {
+			t.Fatalf("expected status_lanjut Ranap forwarded to service, got %q", capturedStatus)
+		}
+		var resp struct {
+			Data laboratorium.HasilLaboratorium `json:"data"`
+		}
+		_ = json.Unmarshal(rrOK.Body.Bytes(), &resp)
+		if resp.Data.Id != encHasilValid {
+			t.Fatalf("expected exact path token %q preserved, got %q", encHasilValid, resp.Data.Id)
+		}
+	})
+
+	t.Run("Detail dan Update PK/PA/MB mempertahankan token path dan menjalankan Sanitize->Validate sebelum cek NoRawat", func(t *testing.T) {
+		mockSvc := &mockService{
+			getDetailPermintaanLabPKFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPK, error) {
+				return &laboratorium.DetailPermintaanLabPK{PermintaanLabPK: laboratorium.PermintaanLabPK{PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: noRawat}}}, nil
+			},
+			updatePermintaanLabPKFn: func(ctx context.Context, kd, nr, noPerm string, st shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPKRequest) (*laboratorium.DetailPermintaanLabPK, error) {
+				return &laboratorium.DetailPermintaanLabPK{PermintaanLabPK: laboratorium.PermintaanLabPK{PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: nr}}}, nil
+			},
+			getDetailPermintaanLabPAFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabPA, error) {
+				return &laboratorium.DetailPermintaanLabPA{PermintaanLabPA: laboratorium.PermintaanLabPA{PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: noRawat}}}, nil
+			},
+			updatePermintaanLabPAFn: func(ctx context.Context, kd, nr, noPerm string, st shared.StatusLanjut, req laboratorium.SimpanPermintaanLabPARequest) (*laboratorium.DetailPermintaanLabPA, error) {
+				return &laboratorium.DetailPermintaanLabPA{PermintaanLabPA: laboratorium.PermintaanLabPA{PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: nr}}}, nil
+			},
+			getDetailPermintaanLabMBFn: func(ctx context.Context, noPerm string) (*laboratorium.DetailPermintaanLabMB, error) {
+				return &laboratorium.DetailPermintaanLabMB{PermintaanLabMB: laboratorium.PermintaanLabMB{PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: noRawat}}}, nil
+			},
+			updatePermintaanLabMBFn: func(ctx context.Context, kd, nr, noPerm string, st shared.StatusLanjut, req laboratorium.SimpanPermintaanLabMBRequest) (*laboratorium.DetailPermintaanLabMB, error) {
+				return &laboratorium.DetailPermintaanLabMB{PermintaanLabMB: laboratorium.PermintaanLabMB{PermintaanLabHeader: laboratorium.PermintaanLabHeader{NoPermintaan: noPerm, NoRawat: nr}}}, nil
+			},
+		}
+		mux := http.NewServeMux()
+		laboratorium.NewHandler(mockSvc, testEncryptionKey).RegisterRoutes(mux, authMiddlewareForTest, noOpMw)
+
+		for _, kat := range []string{"pk", "pa", "mb"} {
+			// Detail preserves id_permintaan
+			reqDet := httptest.NewRequest(http.MethodGet, "/api/v1/laboratorium/"+kat+"/permintaan/"+encPermintaan, nil)
+			rrDet := httptest.NewRecorder()
+			mux.ServeHTTP(rrDet, reqDet)
+			if rrDet.Code != http.StatusOK {
+				t.Fatalf("%s detail expected 200, got %d", kat, rrDet.Code)
+			}
+			var respDet struct {
+				Data struct {
+					Id string `json:"id"`
+				} `json:"data"`
+			}
+			_ = json.Unmarshal(rrDet.Body.Bytes(), &respDet)
+			if respDet.Data.Id != encPermintaan {
+				t.Fatalf("%s detail expected path token %q, got %q", kat, encPermintaan, respDet.Data.Id)
+			}
+
+			// Empty no_rawat on POST triggers ValidationError (Sanitize -> Validate before mismatch check)
+			emptyPayload := `{"no_rawat":"   ","tanggal_permintaan":"2026-04-22","jam_permintaan":"10:00:00","diagnosa_klinis":"Febris","pemeriksaan":[{"id_tindakan":"` + encTindakan + `"}]}`
+			reqEmpty := httptest.NewRequest(http.MethodPost, "/api/v1/laboratorium/"+kat+"/permintaan/ralan/"+encKunjungan, strings.NewReader(emptyPayload))
+			rrEmpty := httptest.NewRecorder()
+			mux.ServeHTTP(rrEmpty, reqEmpty)
+			if rrEmpty.Code != http.StatusBadRequest || !strings.Contains(rrEmpty.Body.String(), "Validasi gagal") || !strings.Contains(rrEmpty.Body.String(), "no_rawat") {
+				t.Fatalf("%s POST empty no_rawat expected 400 ValidationError, got %d: %s", kat, rrEmpty.Code, rrEmpty.Body.String())
+			}
+
+			// Padded no_rawat on PUT passes after Sanitize and preserves id_permintaan
+			paddedPayload := `{"no_rawat":"  ` + noRawat + `  ","tanggal_permintaan":"2026-04-22","jam_permintaan":"10:00:00","diagnosa_klinis":"Febris","pemeriksaan":[{"id_tindakan":"` + encTindakan + `"}]}`
+			reqUpd := httptest.NewRequest(http.MethodPut, "/api/v1/laboratorium/"+kat+"/permintaan/ralan/"+encKunjungan+"/"+encPermintaan, strings.NewReader(paddedPayload))
+			rrUpd := httptest.NewRecorder()
+			mux.ServeHTTP(rrUpd, reqUpd)
+			if rrUpd.Code != http.StatusOK {
+				t.Fatalf("%s PUT padded no_rawat expected 200, got %d: %s", kat, rrUpd.Code, rrUpd.Body.String())
+			}
+			var respUpd struct {
+				Data struct {
+					Id string `json:"id"`
+				} `json:"data"`
+			}
+			_ = json.Unmarshal(rrUpd.Body.Bytes(), &respUpd)
+			if respUpd.Data.Id != encPermintaan {
+				t.Fatalf("%s PUT expected path token %q, got %q", kat, encPermintaan, respUpd.Data.Id)
+			}
+		}
+	})
 }

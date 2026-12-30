@@ -1,8 +1,10 @@
 package rawatjalan
 
 import (
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared"
 	"erm-dokter/internal/shared/apperror"
@@ -106,6 +108,7 @@ type FilterAntreanDokter struct {
 	Tanggal           string              `json:"tanggal,omitempty"`
 	Penjamin          string              `json:"penjamin,omitempty"`
 	StatusPemeriksaan StatusPemeriksaan   `json:"status_pemeriksaan,omitempty"`
+	StatusBayar       StatusBayar         `json:"status_bayar,omitempty"`
 	JenisAntrean      JenisAntrean        `json:"jenis_antrean,omitempty"`
 	StatusLanjut      shared.StatusLanjut `json:"status_lanjut,omitempty"`
 	Keyword           string              `json:"keyword,omitempty"`
@@ -115,18 +118,36 @@ type FilterAntreanDokter struct {
 	Limit             int                 `json:"limit,omitempty"`
 }
 
-const MaxPageAntrean = 10000
+const (
+	MaxPageAntrean   = 500
+	MaxLimitAntrean  = 1000
+	MaxOffsetAntrean = 10000
+)
 
 func (f *FilterAntreanDokter) Sanitize() {
+	f.Tanggal = strings.TrimSpace(f.Tanggal)
+	f.Penjamin = strings.TrimSpace(f.Penjamin)
+	f.StatusPemeriksaan = StatusPemeriksaan(strings.TrimSpace(string(f.StatusPemeriksaan)))
+	f.StatusBayar = StatusBayar(strings.TrimSpace(string(f.StatusBayar)))
+	f.JenisAntrean = JenisAntrean(strings.TrimSpace(string(f.JenisAntrean)))
+	f.StatusLanjut = shared.StatusLanjut(strings.TrimSpace(string(f.StatusLanjut)))
+	f.Keyword = strings.TrimSpace(f.Keyword)
+	f.OrderBy = strings.TrimSpace(f.OrderBy)
+	f.SortOrder = strings.TrimSpace(f.SortOrder)
+
+	if f.Limit <= 0 {
+		f.Limit = 20
+	} else if f.Limit > MaxLimitAntrean {
+		f.Limit = MaxLimitAntrean
+	}
 	if f.Page <= 0 {
 		f.Page = 1
 	} else if f.Page > MaxPageAntrean {
 		f.Page = MaxPageAntrean
 	}
-	if f.Limit <= 0 {
-		f.Limit = 20
-	} else if f.Limit > 100 {
-		f.Limit = 100
+	maxPageByOffset := MaxOffsetAntrean/f.Limit + 1
+	if f.Page > maxPageByOffset {
+		f.Page = maxPageByOffset
 	}
 	if f.OrderBy == "" {
 		f.OrderBy = "waktu_registrasi"
@@ -134,20 +155,27 @@ func (f *FilterAntreanDokter) Sanitize() {
 	if f.SortOrder == "" {
 		f.SortOrder = "ASC"
 	} else {
-		f.SortOrder = strings.ToUpper(strings.TrimSpace(f.SortOrder))
+		f.SortOrder = strings.ToUpper(f.SortOrder)
 	}
-	if strings.TrimSpace(f.Tanggal) == "" {
+	if f.Tanggal == "" {
 		today := time.Now().Format("2006-01-02")
 		f.Tanggal = today + "," + today
 	}
 }
 
 func (f FilterAntreanDokter) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := f.Page - 1
+	if p > math.MaxInt/f.Limit {
+		return math.MaxInt
+	}
+	return p * f.Limit
 }
 
-func (f FilterAntreanDokter) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterAntreanDokter) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if !shared.SortOrder(f.SortOrder).IsValid() {
 		errs["sort_order"] = "Jenis pengurutan tidak valid"
 	}
@@ -160,6 +188,9 @@ func (f FilterAntreanDokter) Validate() apperror.ValidationError {
 	if f.StatusPemeriksaan != "" && !StatusPemeriksaan(f.StatusPemeriksaan).IsValid() {
 		errs["status_pemeriksaan"] = "Status pemeriksaan tidak valid"
 	}
+	if f.StatusBayar != "" && !StatusBayar(f.StatusBayar).IsValid() {
+		errs["status_bayar"] = "Status bayar tidak valid"
+	}
 	if f.StatusLanjut != "" && !shared.StatusLanjut(f.StatusLanjut).IsValid() {
 		errs["status_lanjut"] = "Status lanjut tidak valid"
 	}
@@ -167,11 +198,11 @@ func (f FilterAntreanDokter) Validate() apperror.ValidationError {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
 	keyword := strings.TrimSpace(f.Keyword)
-	if len(keyword) > 0 && len(keyword) < 3 {
+	if keywordLen := utf8.RuneCountInString(keyword); keywordLen > 0 && keywordLen < 3 {
 		errs["keyword"] = "Kata kunci pencarian minimal 3 karakter"
 	}
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
@@ -193,21 +224,21 @@ func (u *UpdateStatusPasienRequest) Sanitize() {
 	u.StatusPemeriksaan = StatusPemeriksaan(strings.TrimSpace(string(u.StatusPemeriksaan)))
 }
 
-func (u UpdateStatusPasienRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (u UpdateStatusPasienRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 	if u.StatusPemeriksaan == "" {
 		errs["status_pemeriksaan"] = "Status pemeriksaan wajib diisi"
 	} else if !u.StatusPemeriksaan.IsValid() {
 		errs["status_pemeriksaan"] = "Status pemeriksaan tidak valid"
 	}
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
 
 type HasilUpdateStatusPasien struct {
 	Id                string            `json:"id"`
-	NoRawat           string            `json:"no_rawat,omitempty"`
+	NoRawat           string            `json:"no_rawat"`
 	StatusPemeriksaan StatusPemeriksaan `json:"status_pemeriksaan"`
 }

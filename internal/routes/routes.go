@@ -27,36 +27,43 @@ import (
 	"erm-dokter/internal/tindakan"
 )
 
+const (
+	defaultRequestTimeout            = 30 * time.Second
+	defaultSimulasiEklaimTimeout     = 65 * time.Second
+	defaultSimulasiEklaimWriteBuffer = 5 * time.Second
+)
+
 type RouteConfig struct {
-	Mux                      *http.ServeMux
-	HealthHandler            *health.Handler
-	DocsHandler              *docs.Handler
-	AuthHandler              *auth.Handler
-	MasterHandler            *master.Handler
-	ObatHandler              *obat.Handler
-	RawatJalanHandler        *rawatjalan.Handler
-	RawatInapHandler         *rawatinap.Handler
-	PemeriksaanHandler       *pemeriksaan.Handler
-	ResepHandler             *resep.Handler
-	RujukanInternalHandler   *rujukaninternal.Handler
-	PenilaianMedisHandler    *penilaianmedis.Handler
-	TindakanHandler          *tindakan.Handler
-	LaboratoriumHandler      *laboratorium.Handler
-	RadiologiHandler         *radiologi.Handler
-	BerkasDigitalHandler     *berkasdigital.Handler
-	ResumePasienHandler      *resumepasien.Handler
-	PasienHandler            *pasien.Handler
-	DiagnosaHandler          *diagnosa.Handler
-	AuthMiddleware           func(http.HandlerFunc) http.HandlerFunc
-	ServiceAuthMiddleware    func(http.HandlerFunc) http.HandlerFunc
-	TimeoutMiddleware        func(http.HandlerFunc) http.HandlerFunc
-	LoginRateLimitMiddleware func(http.HandlerFunc) http.HandlerFunc
-	Logger                   *logger.Logger
-	EncryptionKey            string
-	JWTSecret                string
-	AppEnv                   string
-	AllowedIPs               []string
-	TrustedProxies           []string
+	Mux                             *http.ServeMux
+	HealthHandler                   *health.Handler
+	DocsHandler                     *docs.Handler
+	AuthHandler                     *auth.Handler
+	MasterHandler                   *master.Handler
+	ObatHandler                     *obat.Handler
+	RawatJalanHandler               *rawatjalan.Handler
+	RawatInapHandler                *rawatinap.Handler
+	PemeriksaanHandler              *pemeriksaan.Handler
+	ResepHandler                    *resep.Handler
+	RujukanInternalHandler          *rujukaninternal.Handler
+	PenilaianMedisHandler           *penilaianmedis.Handler
+	TindakanHandler                 *tindakan.Handler
+	LaboratoriumHandler             *laboratorium.Handler
+	RadiologiHandler                *radiologi.Handler
+	BerkasDigitalHandler            *berkasdigital.Handler
+	ResumePasienHandler             *resumepasien.Handler
+	PasienHandler                   *pasien.Handler
+	DiagnosaHandler                 *diagnosa.Handler
+	AuthMiddleware                  func(http.HandlerFunc) http.HandlerFunc
+	ServiceAuthMiddleware           func(http.HandlerFunc) http.HandlerFunc
+	TimeoutMiddleware               func(http.HandlerFunc) http.HandlerFunc
+	SimulasiEklaimTimeoutMiddleware func(http.HandlerFunc) http.HandlerFunc
+	LoginRateLimitMiddleware        func(http.HandlerFunc) http.HandlerFunc
+	Logger                          *logger.Logger
+	EncryptionKey                   string
+	JWTSecret                       string
+	AppEnv                          string
+	AllowedIPs                      []string
+	TrustedProxies                  []string
 }
 
 func (c *RouteConfig) IsProduction() bool {
@@ -120,12 +127,13 @@ func NewRouteConfig(
 		ResumePasienHandler:      resumePasienHandler,
 		PasienHandler:            pasienHandler,
 		DiagnosaHandler:          diagnosaHandler,
-		AuthMiddleware:        middleware.JWTMiddleware(jwtSecret),
-		ServiceAuthMiddleware: middleware.ServiceOrJWTMiddleware(jwtSecret, serviceAPIKey),
-		TimeoutMiddleware:     middleware.TimeoutMiddleware(30 * time.Second),
-		JWTSecret:             jwtSecret,
-		AppEnv:                appEnv,
-		AllowedIPs:            allowedIPs,
+		AuthMiddleware:                  middleware.JWTMiddleware(jwtSecret),
+		ServiceAuthMiddleware:           middleware.ServiceOrJWTMiddleware(jwtSecret, serviceAPIKey),
+		TimeoutMiddleware:               middleware.TimeoutMiddleware(defaultRequestTimeout),
+		SimulasiEklaimTimeoutMiddleware: newExtendedTimeoutMiddleware(defaultSimulasiEklaimTimeout, defaultSimulasiEklaimTimeout+defaultSimulasiEklaimWriteBuffer),
+		JWTSecret:                       jwtSecret,
+		AppEnv:                          appEnv,
+		AllowedIPs:                      allowedIPs,
 	}
 }
 
@@ -154,7 +162,56 @@ func (c *RouteConfig) Setup() {
 	c.BerkasDigitalHandler.RegisterRoutes(c.Mux, c.AuthMiddleware, c.TimeoutMiddleware)
 	c.ResumePasienHandler.RegisterRoutes(c.Mux, c.AuthMiddleware, c.TimeoutMiddleware)
 	c.PasienHandler.RegisterRoutes(c.Mux, c.AuthMiddleware, c.TimeoutMiddleware)
-	c.DiagnosaHandler.RegisterRoutes(c.Mux, c.AuthMiddleware, c.TimeoutMiddleware)
+	c.DiagnosaHandler.RegisterRoutes(c.Mux, c.AuthMiddleware, c.diagnosaTimeoutMiddleware())
+}
+
+func newExtendedTimeoutMiddleware(timeout, writeDeadline time.Duration) func(http.HandlerFunc) http.HandlerFunc {
+	timeoutMW := middleware.TimeoutMiddleware(timeout)
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		wrapped := timeoutMW(next)
+		return func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			_ = rc.SetWriteDeadline(time.Now().Add(writeDeadline))
+			wrapped(w, r)
+		}
+	}
+}
+
+func isSimulasiEklaimRequest(r *http.Request) bool {
+	if r == nil || r.Method != http.MethodPost {
+		return false
+	}
+	if r.Pattern == "POST /api/v1/diagnosa/{status_lanjut}/{id_kunjungan}/simulasi-eklaim" {
+		return true
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/v1/diagnosa/") &&
+		strings.HasSuffix(r.URL.Path, "/simulasi-eklaim")
+}
+
+func (c *RouteConfig) diagnosaTimeoutMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	defaultTimeout := c.TimeoutMiddleware
+	if defaultTimeout == nil {
+		defaultTimeout = middleware.TimeoutMiddleware(defaultRequestTimeout)
+	}
+	eklaimTimeout := c.SimulasiEklaimTimeoutMiddleware
+	if eklaimTimeout == nil {
+		eklaimTimeout = newExtendedTimeoutMiddleware(
+			defaultSimulasiEklaimTimeout,
+			defaultSimulasiEklaimTimeout+defaultSimulasiEklaimWriteBuffer,
+		)
+	}
+
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		defaultWrapped := defaultTimeout(next)
+		eklaimWrapped := eklaimTimeout(next)
+		return func(w http.ResponseWriter, r *http.Request) {
+			if isSimulasiEklaimRequest(r) {
+				eklaimWrapped(w, r)
+				return
+			}
+			defaultWrapped(w, r)
+		}
+	}
 }
 
 func (c *RouteConfig) BuildHandler(corsOrigin string) http.Handler {

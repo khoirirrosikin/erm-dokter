@@ -36,6 +36,21 @@ func NewRepository(db *sql.DB) Repository {
 	}
 }
 
+func parseTanggalFilter(raw string) (string, string) {
+	tglAwal, tglAkhir := formatter.ParseRentangTanggal(raw)
+	if tglAwal != "" && tglAkhir != "" {
+		return tglAwal, tglAkhir
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.Contains(trimmed, ",") {
+		return "", ""
+	}
+	if _, err := time.Parse("2006-01-02", trimmed); err != nil {
+		return "", ""
+	}
+	return trimmed, trimmed
+}
+
 func (r *repository) DaftarHasilRadiologiKunjungan(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter FilterRiwayatRadiologi) ([]HasilRadiologi, int, error) {
 	return r.queryRiwayatRadiologi(ctx, "pr.no_rawat = ?", noRawat, statusLanjut, filter)
 }
@@ -59,7 +74,7 @@ func (r *repository) queryRiwayatRadiologi(ctx context.Context, whereClause stri
 	}
 
 	if filter.Tanggal != "" {
-		tglAwal, tglAkhir := formatter.ParseRentangTanggal(filter.Tanggal)
+		tglAwal, tglAkhir := parseTanggalFilter(filter.Tanggal)
 		if tglAwal != "" && tglAkhir != "" {
 			conditions = append(conditions, "pr.tgl_periksa BETWEEN ? AND ?")
 			args = append(args, tglAwal, tglAkhir)
@@ -119,7 +134,7 @@ func (r *repository) queryRiwayatRadiologi(ctx context.Context, whereClause stri
 	}
 	defer rows.Close()
 
-	var list []HasilRadiologi
+	list := make([]HasilRadiologi, 0)
 	for rows.Next() {
 		var item HasilRadiologi
 		err = rows.Scan(
@@ -391,7 +406,7 @@ func (r *repository) DaftarPermintaanRadiologiKunjungan(ctx context.Context, noR
 	}
 	defer rows.Close()
 
-	var result []DetailPermintaanRadiologi
+	result := make([]DetailPermintaanRadiologi, 0)
 	var orderIDs []string
 	orderIndexMap := make(map[string]int)
 
@@ -451,7 +466,7 @@ func (r *repository) DaftarPermintaanRadiologiPasien(ctx context.Context, noRM s
 	}
 
 	if filter.Tanggal != "" {
-		tglAwal, tglAkhir := formatter.ParseRentangTanggal(filter.Tanggal)
+		tglAwal, tglAkhir := parseTanggalFilter(filter.Tanggal)
 		if tglAwal != "" && tglAkhir != "" {
 			conditions = append(conditions, "pr.tgl_permintaan BETWEEN ? AND ?")
 			args = append(args, tglAwal, tglAkhir)
@@ -507,7 +522,7 @@ func (r *repository) DaftarPermintaanRadiologiPasien(ctx context.Context, noRM s
 	}
 	defer rows.Close()
 
-	var result []DetailPermintaanRadiologi
+	result := make([]DetailPermintaanRadiologi, 0)
 	var orderIDs []string
 	orderIndexMap := make(map[string]int)
 

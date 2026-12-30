@@ -25,6 +25,7 @@ type Service interface {
 	SimpanPemeriksaan(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req SimpanPemeriksaanRequest) (*Pemeriksaan, error)
 	UpdatePemeriksaan(ctx context.Context, kodeDokter string, id IdPemeriksaan, statusLanjut shared.StatusLanjut, req UpdatePemeriksaanRequest) (*Pemeriksaan, error)
 	HapusPemeriksaan(ctx context.Context, kodeDokter string, id IdPemeriksaan, statusLanjut shared.StatusLanjut) error
+	SetMaxEditRalanJam(jam int)
 }
 
 type service struct {
@@ -32,6 +33,7 @@ type service struct {
 	rawatJalanService rawatjalan.Service
 	rawatInapService  rawatinap.Service
 	maxEditJam        int
+	maxEditRalanJam   int
 	log               *logger.Logger
 }
 
@@ -44,18 +46,37 @@ func NewService(repo Repository, rawatJalanService rawatjalan.Service, rawatInap
 		rawatJalanService: rawatJalanService,
 		rawatInapService:  rawatInapService,
 		maxEditJam:        maxEditJam,
+		maxEditRalanJam:   24,
 		log:               log,
 	}
 }
 
-func (s *service) DaftarPemeriksaan(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter FilterDaftarPemeriksaan) ([]Pemeriksaan, shared.PaginationMeta, error) {
-	rawParts := strings.Split(noRawat, ",")
-	var listNoRawat []string
-	for _, p := range rawParts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			listNoRawat = append(listNoRawat, trimmed)
-		}
+func (s *service) SetMaxEditRalanJam(jam int) {
+	if jam <= 0 {
+		jam = 24
 	}
+	s.maxEditRalanJam = jam
+}
+
+func deduplicateNoRawat(items []string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func (s *service) DaftarPemeriksaan(ctx context.Context, noRawat string, statusLanjut shared.StatusLanjut, filter FilterDaftarPemeriksaan) ([]Pemeriksaan, shared.PaginationMeta, error) {
+	listNoRawat := deduplicateNoRawat(strings.Split(noRawat, ","))
 
 	daftarPemeriksaan, totalData, err := s.repo.DaftarPemeriksaan(ctx, listNoRawat, statusLanjut, filter)
 	if err != nil {
@@ -77,9 +98,13 @@ func (s *service) DaftarPemeriksaanByRM(ctx context.Context, noRekamMedis string
 		return make([]Pemeriksaan, 0), shared.NewPaginationMeta(0, filter.Page, filter.Limit), nil
 	}
 
-	listNoRawat := make([]string, len(riwayatKunjungan))
+	rawNoRawat := make([]string, len(riwayatKunjungan))
 	for i, k := range riwayatKunjungan {
-		listNoRawat[i] = k.NoRawat
+		rawNoRawat[i] = k.NoRawat
+	}
+	listNoRawat := deduplicateNoRawat(rawNoRawat)
+	if len(listNoRawat) == 0 {
+		return make([]Pemeriksaan, 0), shared.NewPaginationMeta(0, filter.Page, filter.Limit), nil
 	}
 
 	daftarPemeriksaan, totalData, err := s.repo.DaftarPemeriksaan(ctx, listNoRawat, statusLanjut, filter)
@@ -127,15 +152,15 @@ func (s *service) DaftarKesadaranByStatus(ctx context.Context, statusLanjut shar
 }
 
 func (s *service) SimpanPemeriksaan(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req SimpanPemeriksaanRequest) (*Pemeriksaan, error) {
-	if err := s.validasiRegistrasiDanStatus(ctx, req.NoRawat, &req.TanggalPemeriksaan, &req.JamPemeriksaan, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis, statusLanjut, "disimpan"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, req.NoRawat, &req.TanggalPemeriksaan, &req.JamPemeriksaan, req.tanggalDefaultOtomatis, req.jamDefaultOtomatis, statusLanjut, "disimpan"); err != nil {
 		return nil, err
 	}
 
 	if err := s.repo.SimpanPemeriksaan(ctx, kodeDokter, statusLanjut, req); err != nil {
 		if database.IsDuplicateEntry(err) {
-			return nil, apperror.ValidationError{
+			return nil, apperror.NewValidationError(map[string]string{
 				"jam_pemeriksaan": fmt.Sprintf("Pemeriksaan pada %s %s sudah ada", req.TanggalPemeriksaan, req.JamPemeriksaan),
-			}
+			})
 		}
 		s.log.Error("Gagal menyimpan data pemeriksaan no_rawat '%s' (%s) oleh dokter '%s': %v", req.NoRawat, statusLanjut, kodeDokter, err)
 		return nil, err
@@ -179,16 +204,16 @@ func (s *service) UpdatePemeriksaan(ctx context.Context, kodeDokter string, id I
 	if req.TanggalPemeriksaan != "" || req.JamPemeriksaan != "" {
 		if effWaktu, errWaktu := shared.ParseWaktu(effTgl, effJam); errWaktu == nil {
 			if effWaktu.After(time.Now().Add(5 * time.Minute)) {
-				return nil, apperror.ValidationError{
+				return nil, apperror.NewValidationError(map[string]string{
 					"tanggal_pemeriksaan": "Waktu pemeriksaan tidak boleh melebihi waktu saat ini",
-				}
+				})
 			}
 		}
 		ptrTgl = &effTgl
 		ptrJam = &effJam
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, id.NoRawat, ptrTgl, ptrJam, false, false, statusLanjut, "diubah"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, false, id.NoRawat, ptrTgl, ptrJam, false, false, statusLanjut, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -200,9 +225,9 @@ func (s *service) UpdatePemeriksaan(ctx context.Context, kodeDokter string, id I
 			)
 		}
 		if database.IsDuplicateEntry(err) {
-			return nil, apperror.ValidationError{
+			return nil, apperror.NewValidationError(map[string]string{
 				"jam_pemeriksaan": fmt.Sprintf("Pemeriksaan pada %s %s sudah ada", effTgl, effJam),
-			}
+			})
 		}
 		s.log.Error("Gagal memperbarui data pemeriksaan no_rawat '%s' (%s) oleh dokter '%s': %v", id.NoRawat, statusLanjut, kodeDokter, err)
 		return nil, err
@@ -233,7 +258,7 @@ func (s *service) HapusPemeriksaan(ctx context.Context, kodeDokter string, id Id
 		return err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, id.NoRawat, nil, nil, false, false, statusLanjut, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, false, id.NoRawat, nil, nil, false, false, statusLanjut, "dihapus"); err != nil {
 		return err
 	}
 
@@ -264,7 +289,31 @@ func (s *service) validasiKepemilikanDokter(pemeriksaan *Pemeriksaan, kodeDokter
 	return nil
 }
 
-func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat string, ptrTanggalPemeriksaan, ptrJamPemeriksaan *string, tanggalDefaultOtomatis, jamDefaultOtomatis bool, statusLanjut shared.StatusLanjut, aksi string) error {
+func (s *service) validasiAksesDokterRalan(ctx context.Context, noRawat, kodeDokter, kodeDokterUtama, deskripsiAksi string) error {
+	kodeDokter = strings.TrimSpace(kodeDokter)
+	if kodeDokter == "" {
+		return apperror.NewForbiddenError("Identitas dokter wajib tersedia")
+	}
+	if strings.TrimSpace(kodeDokterUtama) != "" && strings.TrimSpace(kodeDokterUtama) == kodeDokter {
+		return nil
+	}
+	exists, authorized, err := s.rawatJalanService.CekAksesKunjungan(ctx, noRawat, kodeDokter)
+	if err != nil {
+		s.log.Error("Gagal memeriksa akses kunjungan no_rawat '%s' untuk dokter '%s': %v", noRawat, kodeDokter, err)
+		return err
+	}
+	if !exists {
+		return apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+	}
+	if !authorized {
+		return apperror.NewForbiddenError(
+			fmt.Sprintf("Anda tidak memiliki akses untuk %s pada kunjungan pasien ini", deskripsiAksi),
+		)
+	}
+	return nil
+}
+
+func (s *service) validasiRegistrasiDanStatus(ctx context.Context, kodeDokter string, cekAksesRalan bool, noRawat string, ptrTanggalPemeriksaan, ptrJamPemeriksaan *string, tanggalDefaultOtomatis, jamDefaultOtomatis bool, statusLanjut shared.StatusLanjut, aksi string) error {
 	infoRegistrasi, err := s.rawatJalanService.GetInfoRegistrasi(ctx, noRawat)
 	if err != nil {
 		var notFound *apperror.NotFoundError
@@ -279,6 +328,12 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 	}
 	if strings.EqualFold(strings.TrimSpace(infoRegistrasi.StatusPemeriksaan), "Batal") {
 		return apperror.NewBusinessError(fmt.Sprintf("Kunjungan pasien berstatus batal, pemeriksaan tidak dapat %s", aksi))
+	}
+
+	if cekAksesRalan && strings.EqualFold(string(statusLanjut), string(shared.StatusLanjutRawatJalan)) {
+		if err := s.validasiAksesDokterRalan(ctx, noRawat, kodeDokter, infoRegistrasi.KodeDokter, "menyimpan pemeriksaan"); err != nil {
+			return err
+		}
 	}
 
 	tanggalRegistrasi := infoRegistrasi.TanggalRegistrasi
@@ -315,9 +370,9 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 	if hasRecordKamar {
 		if isAktifRanap {
 			if hasWaktuInput && waktuPemeriksaan.Before(waktuRegistrasi) {
-				return apperror.ValidationError{
+				return apperror.NewValidationError(map[string]string{
 					"tanggal_pemeriksaan": fmt.Sprintf("Waktu pemeriksaan tidak boleh sebelum registrasi (%s %s)", tanggalRegistrasi, jamRegistrasi),
-				}
+				})
 			}
 			return nil
 		}
@@ -365,15 +420,15 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 		}
 
 		if hasWaktuInput && waktuPemeriksaan.Before(waktuRegistrasi) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_pemeriksaan": fmt.Sprintf("Waktu pemeriksaan tidak boleh sebelum registrasi (%s %s)", tanggalRegistrasi, jamRegistrasi),
-			}
+			})
 		}
 
 		if hasWaktuInput && waktuPemeriksaan.After(waktuKeluar) {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"tanggal_pemeriksaan": fmt.Sprintf("Waktu pemeriksaan (%s %s) tidak boleh melebihi waktu pulang kamar inap (%s %s)", tanggalPemeriksaan, jamPemeriksaan, tglKeluar, jamKeluarNorm),
-			}
+			})
 		}
 
 		return nil
@@ -384,16 +439,16 @@ func (s *service) validasiRegistrasiDanStatus(ctx context.Context, noRawat strin
 	}
 
 	if hasWaktuInput && waktuPemeriksaan.Before(waktuRegistrasi) {
-		return apperror.ValidationError{
+		return apperror.NewValidationError(map[string]string{
 			"tanggal_pemeriksaan": fmt.Sprintf("Waktu pemeriksaan tidak boleh sebelum registrasi (%s %s)", tanggalRegistrasi, jamRegistrasi),
-		}
+		})
 	}
 
-	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditJam) * time.Hour)
+	batasWaktu := waktuRegistrasi.Add(time.Duration(s.maxEditRalanJam) * time.Hour)
 	if time.Now().After(batasWaktu) {
 		return apperror.NewForbiddenError(
-			fmt.Sprintf("Pemeriksaan tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditJam),
-			fmt.Sprintf("Pemeriksaan no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
+			fmt.Sprintf("Pemeriksaan tidak dapat %s, melebihi batas %d jam", aksi, s.maxEditRalanJam),
+			fmt.Sprintf("Pemeriksaan no_rawat '%s' ditolak untuk %s karena melewati batas %d jam dari registrasi (%s)", noRawat, aksi, s.maxEditRalanJam, waktuRegistrasi.Format("2006-01-02 15:04:05")),
 		)
 	}
 

@@ -80,3 +80,42 @@ func TestRequestIDMiddleware_PreserveIncomingHeader(t *testing.T) {
 		t.Errorf("Expected JSON body not to contain request_id, got '%v'", body["request_id"])
 	}
 }
+
+func TestRequestIDMiddleware_SanitizesInvalidHeaders(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	wrapped := middleware.RequestIDMiddleware(handler)
+
+	valid64 := strings.Repeat("aB0-_", 12) + "abcd" // 64 chars
+	t.Run("Accepts 64-char alphanumeric dash underscore", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/test", nil)
+		req.Header.Set("X-Request-ID", valid64)
+		rr := httptest.NewRecorder()
+		wrapped.ServeHTTP(rr, req)
+		if got := rr.Header().Get("X-Request-ID"); got != valid64 {
+			t.Errorf("expected valid 64-char request ID preserved, got %q", got)
+		}
+	})
+
+	invalidIDs := []string{
+		strings.Repeat("a", 65),
+		"bad id with spaces",
+		"bad\r\nX-Injected: true",
+		"bad/path/../traversal",
+		"bad;drop-table",
+		"bad\"quote",
+		"bad-unicode-é",
+	}
+	for _, bad := range invalidIDs {
+		req := httptest.NewRequest("GET", "/test", nil)
+		req.Header.Set("X-Request-ID", bad)
+		rr := httptest.NewRecorder()
+		wrapped.ServeHTTP(rr, req)
+
+		got := rr.Header().Get("X-Request-ID")
+		if got == bad || len(got) != 16 {
+			t.Errorf("expected invalid X-Request-ID %q to fallback to 16-char generated ID, got %q", bad, got)
+		}
+	}
+}

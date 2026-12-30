@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,14 @@ func (m *mockRepository) HapusPermintaanRadiologi(ctx context.Context, noPermint
 type mockRawatJalanService struct {
 	rawatjalan.Service
 	getInfoRegistrasiFn func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
+	cekAksesKunjunganFn func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
+	if m.cekAksesKunjunganFn != nil {
+		return m.cekAksesKunjunganFn(ctx, noRawat, kodeDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) GetInfoRegistrasi(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error) {
@@ -614,8 +623,8 @@ func TestService_Radiologi_Bug14WindowStatusAndMultiPenjamin(t *testing.T) {
 			JamPermintaan:     afterInput.Format("15:04:05"),
 			Pemeriksaan:       []radiologi.ItemPemeriksaanRadiologiRequest{{KodeTindakan: "RAD001"}},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["tanggal_permintaan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["tanggal_permintaan"] == "" {
 			t.Fatalf("expected ValidationError on tanggal_permintaan when input > checkout, got %v", err)
 		}
 	})
@@ -734,8 +743,8 @@ func TestService_SimpanPermintaanRadiologi_DuplicateKodeTindakan(t *testing.T) {
 			{KodeTindakan: "RAD001"},
 		},
 	})
-	var valErr apperror.ValidationError
-	if !errors.As(err, &valErr) || valErr["pemeriksaan[1].id_tindakan"] == "" {
+	var valErr *apperror.ValidationError
+	if !errors.As(err, &valErr) || valErr.Fields["pemeriksaan[1].id_tindakan"] == "" {
 		t.Fatalf("expected ValidationError on pemeriksaan[1].id_tindakan, got %v", err)
 	}
 }
@@ -814,4 +823,151 @@ func TestService_UpdatePermintaanRadiologi_ConcurrentCashierRaceReturnsForbidden
 	if !errors.As(err, &fErr) {
 		t.Fatalf("expected *apperror.ForbiddenError when cashier paid concurrently, got %T (%v)", err, err)
 	}
+}
+
+func TestService_Radiologi_Batch4PolicyAndAuth(t *testing.T) {
+	noRawat := "2026/09/05/000001"
+
+	t.Run("Ralan default 24 jam, SetMaxEditRalanJam override, dan Ranap 48 jam pasca-keluar", func(t *testing.T) {
+		reg25h := time.Now().Add(-25 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: reg25h.Format("2006-01-02"),
+					JamRegistrasi:     reg25h.Format("15:04:05"),
+					KodeDokter:        "DR01",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+		}
+		repo := &mockRepository{
+			simpanPermintaanRadiologiFn: func(ctx context.Context, nr, kd string, st shared.StatusLanjut, req radiologi.SimpanPermintaanRadiologiRequest, list []string) (string, error) {
+				return "RAD202609050001", nil
+			},
+			detailPermintaanRadiologiFn: func(ctx context.Context, noPerm string) (*radiologi.DetailPermintaanRadiologi, error) {
+				return &radiologi.DetailPermintaanRadiologi{
+					PermintaanRadiologiHeader: radiologi.PermintaanRadiologiHeader{NoPermintaan: noPerm, NoRawat: noRawat, Status: "Ralan"},
+				}, nil
+			},
+		}
+
+		svc := createTestService(repo, rj, &mockRawatInapService{}, &mockTindakanService{})
+		req := radiologi.SimpanPermintaanRadiologiRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: time.Now().Add(-1 * time.Hour).Format("2006-01-02"),
+			JamPermintaan:     time.Now().Add(-1 * time.Hour).Format("15:04:05"),
+			DiagnosaKlinis:    "Batuk",
+			Pemeriksaan:       []radiologi.ItemPemeriksaanRadiologiRequest{{KodeTindakan: "RAD001"}},
+		}
+
+		_, err := svc.SimpanPermintaanRadiologi(context.Background(), "DR01", shared.StatusLanjutRawatJalan, req)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) || !strings.Contains(err.Error(), "24 jam") {
+			t.Fatalf("expected ForbiddenError mentioning 24 jam, got %v", err)
+		}
+
+		svc.SetMaxEditRalanJam(30)
+		if _, err := svc.SimpanPermintaanRadiologi(context.Background(), "DR01", shared.StatusLanjutRawatJalan, req); err != nil {
+			t.Fatalf("expected success after SetMaxEditRalanJam(30), got %v", err)
+		}
+	})
+
+	t.Run("SimpanPermintaanRadiologi Ralan menolak 403 jika bukan DPJP/konsulen", func(t *testing.T) {
+		now := time.Now().Add(-1 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "DR_DPJP",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFn: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+
+		svc := createTestService(&mockRepository{}, rj, &mockRawatInapService{}, &mockTindakanService{})
+		_, err := svc.SimpanPermintaanRadiologi(context.Background(), "DR_OTHER", shared.StatusLanjutRawatJalan, radiologi.SimpanPermintaanRadiologiRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: time.Now().Format("2006-01-02"),
+			JamPermintaan:     time.Now().Format("15:04:05"),
+			DiagnosaKlinis:    "Batuk",
+			Pemeriksaan:       []radiologi.ItemPemeriksaanRadiologiRequest{{KodeTindakan: "RAD001"}},
+		})
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError for unauthorized doctor on Ralan radiologi, got %v", err)
+		}
+	})
+
+	t.Run("Update dan Hapus PermintaanRadiologi Ralan menolak 403 jika konsulen rujukannya dicabut", func(t *testing.T) {
+		now := time.Now().Add(-1 * time.Hour)
+		noOrder := "RAD202609050099"
+		mutated := false
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFn: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "DR_DPJP",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFn: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+		repo := &mockRepository{
+			detailPermintaanRadiologiFn: func(ctx context.Context, noPerm string) (*radiologi.DetailPermintaanRadiologi, error) {
+				return &radiologi.DetailPermintaanRadiologi{
+					PermintaanRadiologiHeader: radiologi.PermintaanRadiologiHeader{
+						NoPermintaan:  noPerm,
+						NoRawat:       noRawat,
+						DokterPerujuk: radiologi.DokterInfo{KodeDokter: "DR_KONSULEN"},
+						Status:        "ralan",
+						TanggalSampel: "0000-00-00",
+						JamSampel:     "00:00:00",
+						TanggalHasil:  "0000-00-00",
+						JamHasil:      "00:00:00",
+					},
+				}, nil
+			},
+			updatePermintaanRadiologiFn: func(ctx context.Context, _ string, _ radiologi.SimpanPermintaanRadiologiRequest, _ []string) error {
+				mutated = true
+				return nil
+			},
+			hapusPermintaanRadiologiFn: func(ctx context.Context, _ string) error {
+				mutated = true
+				return nil
+			},
+		}
+
+		svc := createTestService(repo, rj, &mockRawatInapService{}, &mockTindakanService{})
+		var forbidden *apperror.ForbiddenError
+
+		_, err := svc.UpdatePermintaanRadiologi(context.Background(), "DR_KONSULEN", noRawat, noOrder, shared.StatusLanjutRawatJalan, radiologi.SimpanPermintaanRadiologiRequest{
+			NoRawat:           noRawat,
+			TanggalPermintaan: time.Now().Format("2006-01-02"),
+			JamPermintaan:     time.Now().Format("15:04:05"),
+			DiagnosaKlinis:    "Batuk",
+			Pemeriksaan:       []radiologi.ItemPemeriksaanRadiologiRequest{{KodeTindakan: "RAD001"}},
+		})
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("UpdatePermintaanRadiologi expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+		}
+
+		err = svc.HapusPermintaanRadiologi(context.Background(), "DR_KONSULEN", noRawat, noOrder, shared.StatusLanjutRawatJalan)
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("HapusPermintaanRadiologi expected 403 ForbiddenError for revoked konsulen, got %T (%v)", err, err)
+		}
+
+		if mutated {
+			t.Fatal("expected no repository mutation when konsulen Ralan access is revoked")
+		}
+	})
 }

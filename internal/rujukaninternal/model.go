@@ -22,9 +22,14 @@ func ParseIdOpsiPoliDokter(decryptedKey string) (IdOpsiPoliDokter, error) {
 	if len(parts) != 2 {
 		return IdOpsiPoliDokter{}, errors.New("ID poli rujukan tidak valid")
 	}
+	kodePoli := strings.TrimSpace(parts[0])
+	kodeDokter := strings.TrimSpace(parts[1])
+	if kodePoli == "" || kodeDokter == "" {
+		return IdOpsiPoliDokter{}, errors.New("ID poli rujukan tidak valid")
+	}
 	return IdOpsiPoliDokter{
-		KodePoli:   strings.TrimSpace(parts[0]),
-		KodeDokter: strings.TrimSpace(parts[1]),
+		KodePoli:   kodePoli,
+		KodeDokter: kodeDokter,
 	}, nil
 }
 
@@ -59,10 +64,16 @@ func ParseIdRujukanInternal(decryptedKey string) (IdRujukanInternal, error) {
 	if len(parts) != 3 {
 		return IdRujukanInternal{}, errors.New("ID rujukan tidak valid")
 	}
+	noRawat := strings.TrimSpace(parts[0])
+	kodePoli := strings.TrimSpace(parts[1])
+	kodeDokter := strings.TrimSpace(parts[2])
+	if noRawat == "" || kodePoli == "" || kodeDokter == "" {
+		return IdRujukanInternal{}, errors.New("ID rujukan tidak valid")
+	}
 	return IdRujukanInternal{
-		NoRawat:    strings.TrimSpace(parts[0]),
-		KodePoli:   strings.TrimSpace(parts[1]),
-		KodeDokter: strings.TrimSpace(parts[2]),
+		NoRawat:    noRawat,
+		KodePoli:   kodePoli,
+		KodeDokter: kodeDokter,
 	}, nil
 }
 
@@ -85,15 +96,15 @@ func (req *SimpanRujukanRequest) Sanitize() {
 	req.IdTujuan = strings.TrimSpace(req.IdTujuan)
 }
 
-func (req *SimpanRujukanRequest) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (req *SimpanRujukanRequest) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if req.IdTujuan == "" {
 		errs["id_tujuan"] = "Tujuan rujukan dokter dan poliklinik wajib dipilih"
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

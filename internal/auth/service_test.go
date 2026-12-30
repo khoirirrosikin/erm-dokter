@@ -30,7 +30,7 @@ func TestLogin_EmptyUsername(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation error for empty username, got nil")
 	}
-	if _, exists := errs["username"]; !exists {
+	if _, exists := errs.Fields["username"]; !exists {
 		t.Error("expected validation error for 'username'")
 	}
 }
@@ -44,7 +44,7 @@ func TestLogin_EmptyPassword(t *testing.T) {
 	if errs == nil {
 		t.Fatal("expected validation error for empty password, got nil")
 	}
-	if _, exists := errs["password"]; !exists {
+	if _, exists := errs.Fields["password"]; !exists {
 		t.Error("expected validation error for 'password'")
 	}
 }
@@ -58,8 +58,8 @@ func TestLoginRequest_Sanitize(t *testing.T) {
 	if req.Username != "dokter1" {
 		t.Errorf("expected trimmed username 'dokter1', got '%s'", req.Username)
 	}
-	if req.Password != "secretpass" {
-		t.Errorf("expected trimmed password 'secretpass', got '%s'", req.Password)
+	if req.Password != "  secretpass  " {
+		t.Errorf("expected password to preserve whitespace '  secretpass  ', got '%s'", req.Password)
 	}
 }
 

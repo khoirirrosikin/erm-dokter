@@ -1,6 +1,7 @@
 package pasien
 
 import (
+	"math"
 	"strings"
 
 	"erm-dokter/internal/shared"
@@ -79,7 +80,7 @@ type RiwayatKunjungan struct {
 	NamaDokter        string                   `json:"nama_dokter"`
 	KodePoli          string                   `json:"kode_poli,omitempty"`
 	NamaPoli          string                   `json:"nama_poli,omitempty"`
-	RujukanInternal   []RiwayatRujukanInternal `json:"rujukan_internal,omitempty"`
+	RujukanInternal   []RiwayatRujukanInternal `json:"rujukan_internal"`
 	StatusPeriksa     string                   `json:"status_periksa"`
 	KamarInap         *RiwayatRawatInap        `json:"kamar_inap,omitempty"`
 }
@@ -104,19 +105,26 @@ func (f *FilterRiwayatKunjungan) Sanitize() {
 	}
 }
 
-func (f *FilterRiwayatKunjungan) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f *FilterRiwayatKunjungan) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
 	if f.Tanggal != "" {
 		shared.ValidasiRentangTanggal(f.Tanggal, errs)
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }
 
 func (f *FilterRiwayatKunjungan) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	p := f.Page - 1
+	if p > math.MaxInt/f.Limit {
+		return math.MaxInt
+	}
+	return p * f.Limit
 }

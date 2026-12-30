@@ -26,9 +26,10 @@ func provideRadiologi(
 		rawatJalanSvc,
 		rawatInapSvc,
 		tindakanSvc,
-		cfg.MaxEditRekamMedisJam,
+		resolveMaxEditRanapJam(cfg),
 		log,
 		cfg.KodePenjaminKunciBayar...,
 	)
+	svc.SetMaxEditRalanJam(resolveMaxEditRalanJam(cfg))
 	return radiologi.NewHandler(svc, cfg.EncryptionKey)
 }

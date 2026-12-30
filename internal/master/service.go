@@ -2,6 +2,7 @@ package master
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,7 +11,16 @@ import (
 	"erm-dokter/internal/shared"
 )
 
-const defaultICDCacheTTL = 24 * time.Hour
+const (
+	defaultICDCacheTTL     = 24 * time.Hour
+	defaultSyncICDCooldown = 30 * time.Second
+)
+
+type syncICDCall struct {
+	done chan struct{}
+	res  *SyncICDResult
+	err  error
+}
 
 type Service interface {
 	DaftarPenjamin(ctx context.Context) ([]Penjamin, error)
@@ -26,12 +36,16 @@ type Service interface {
 }
 
 type service struct {
-	repo       Repository
-	log        *logger.Logger
-	cache      *ICDCache
-	cacheTTL   time.Duration
-	loadMu     sync.Mutex
-	refreshing atomic.Bool
+	repo             Repository
+	log              *logger.Logger
+	cache            *ICDCache
+	cacheTTL         time.Duration
+	loadMu           sync.Mutex
+	refreshing       atomic.Bool
+	syncMu           sync.Mutex
+	activeSync       *syncICDCall
+	lastManualSyncAt time.Time
+	syncCooldown     time.Duration
 }
 
 func NewService(repo Repository, log *logger.Logger) Service {
@@ -39,14 +53,22 @@ func NewService(repo Repository, log *logger.Logger) Service {
 }
 
 func NewServiceWithTTL(repo Repository, log *logger.Logger, cacheTTL time.Duration) Service {
+	return newServiceWithConfig(repo, log, cacheTTL, defaultSyncICDCooldown)
+}
+
+func newServiceWithConfig(repo Repository, log *logger.Logger, cacheTTL, syncCooldown time.Duration) *service {
 	if cacheTTL <= 0 {
 		cacheTTL = defaultICDCacheTTL
 	}
+	if syncCooldown < 0 {
+		syncCooldown = 0
+	}
 	return &service{
-		repo:     repo,
-		log:      log,
-		cache:    NewICDCache(),
-		cacheTTL: cacheTTL,
+		repo:         repo,
+		log:          log,
+		cache:        NewICDCache(),
+		cacheTTL:     cacheTTL,
+		syncCooldown: syncCooldown,
 	}
 }
 
@@ -148,6 +170,7 @@ func (s *service) triggerBackgroundRefresh() {
 }
 
 func (s *service) DaftarICD10(ctx context.Context, filter FilterMasterICD) ([]ICD10, shared.PaginationMeta, error) {
+	filter.Sanitize()
 	if !s.cache.IsLoaded() {
 		s.ensureCacheLoaded(ctx)
 	}
@@ -171,6 +194,7 @@ func (s *service) DaftarICD10(ctx context.Context, filter FilterMasterICD) ([]IC
 }
 
 func (s *service) DaftarICD9(ctx context.Context, filter FilterMasterICD) ([]ICD9, shared.PaginationMeta, error) {
+	filter.Sanitize()
 	if !s.cache.IsLoaded() {
 		s.ensureCacheLoaded(ctx)
 	}
@@ -233,25 +257,94 @@ func (s *service) CekKeberadaanICD9(ctx context.Context, listKode []string) (map
 	return result, nil
 }
 
+func cloneSyncICDResult(res *SyncICDResult) *SyncICDResult {
+	if res == nil {
+		return nil
+	}
+	cp := *res
+	return &cp
+}
+
 func (s *service) SyncICD(ctx context.Context) (*SyncICDResult, error) {
-	icd10, err := s.repo.FetchAllICD10(ctx)
-	if err != nil {
-		s.log.Error("Gagal sinkronisasi ICD-10: %v", err)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	icd9, err := s.repo.FetchAllICD9(ctx)
-	if err != nil {
-		s.log.Error("Gagal sinkronisasi ICD-9: %v", err)
-		return nil, err
+	s.syncMu.Lock()
+	if call := s.activeSync; call != nil {
+		s.syncMu.Unlock()
+		select {
+		case <-call.done:
+			return cloneSyncICDResult(call.res), call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 
-	s.cache.Load(icd10, icd9)
-	s.log.Info("Manual sinkronisasi cache ICD berhasil (%d ICD-10, %d ICD-9)", len(icd10), len(icd9))
+	if s.syncCooldown > 0 && !s.lastManualSyncAt.IsZero() && time.Since(s.lastManualSyncAt) < s.syncCooldown && s.cache.IsLoaded() {
+		s.syncMu.Unlock()
+		c10, c9 := s.cache.Counts()
+		return &SyncICDResult{
+			TotalICD10: c10,
+			TotalICD9:  c9,
+			SyncedAt:   s.cache.LastSync(),
+		}, nil
+	}
 
-	return &SyncICDResult{
-		TotalICD10: len(icd10),
-		TotalICD9:  len(icd9),
-		SyncedAt:   s.cache.LastSync(),
-	}, nil
+	call := &syncICDCall{done: make(chan struct{})}
+	s.activeSync = call
+	s.syncMu.Unlock()
+
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				call.err = fmt.Errorf("panic saat sinkronisasi ICD: %v", rec)
+			}
+			s.syncMu.Lock()
+			if call.err == nil {
+				s.lastManualSyncAt = time.Now()
+			}
+			s.activeSync = nil
+			s.syncMu.Unlock()
+			close(call.done)
+		}()
+
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		icd10, err := s.repo.FetchAllICD10(syncCtx)
+		if err != nil {
+			if s.log != nil {
+				s.log.Error("Gagal sinkronisasi ICD-10: %v", err)
+			}
+			call.err = err
+			return
+		}
+
+		icd9, err := s.repo.FetchAllICD9(syncCtx)
+		if err != nil {
+			if s.log != nil {
+				s.log.Error("Gagal sinkronisasi ICD-9: %v", err)
+			}
+			call.err = err
+			return
+		}
+
+		s.cache.Load(icd10, icd9)
+		if s.log != nil {
+			s.log.Info("Manual sinkronisasi cache ICD berhasil (%d ICD-10, %d ICD-9)", len(icd10), len(icd9))
+		}
+		call.res = &SyncICDResult{
+			TotalICD10: len(icd10),
+			TotalICD9:  len(icd9),
+			SyncedAt:   s.cache.LastSync(),
+		}
+	}()
+
+	select {
+	case <-call.done:
+		return cloneSyncICDResult(call.res), call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

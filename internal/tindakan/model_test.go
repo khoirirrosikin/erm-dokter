@@ -1,6 +1,7 @@
 package tindakan_test
 
 import (
+	"math"
 	"testing"
 
 	"erm-dokter/internal/tindakan"
@@ -66,6 +67,15 @@ func TestFilterDaftarTindakanLab_Offset(t *testing.T) {
 	if f2.Offset() != 50 {
 		t.Errorf("Expected offset 50 for page 3 with limit 25, got %d", f2.Offset())
 	}
+
+	fOverflow := tindakan.FilterDaftarTindakanLab{Page: math.MaxInt, Limit: 100}
+	if fOverflow.Offset() != math.MaxInt {
+		t.Errorf("Expected math.MaxInt on overflow, got %d", fOverflow.Offset())
+	}
+	fZero := tindakan.FilterDaftarTindakanLab{Page: 0, Limit: 20}
+	if fZero.Offset() != 0 {
+		t.Errorf("Expected 0 for Page<=0, got %d", fZero.Offset())
+	}
 }
 
 func TestFilterDaftarTindakanLab_Validate(t *testing.T) {
@@ -102,6 +112,25 @@ func TestFilterDaftarTindakanLab_Validate(t *testing.T) {
 			expectError: true,
 			errorField:  "keyword",
 		},
+		{
+			name: "Invalid Multibyte UTF-8 Keyword 2 runes (4 bytes)",
+			filter: tindakan.FilterDaftarTindakanLab{
+				Keyword: "éé",
+				Page:    1,
+				Limit:   20,
+			},
+			expectError: true,
+			errorField:  "keyword",
+		},
+		{
+			name: "Valid Multibyte UTF-8 Keyword 3 runes",
+			filter: tindakan.FilterDaftarTindakanLab{
+				Keyword: "ééé",
+				Page:    1,
+				Limit:   20,
+			},
+			expectError: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -111,7 +140,7 @@ func TestFilterDaftarTindakanLab_Validate(t *testing.T) {
 				if errs == nil {
 					t.Fatalf("Expected validation error, got nil")
 				}
-				if _, ok := errs[tt.errorField]; !ok {
+				if _, ok := errs.Fields[tt.errorField]; !ok {
 					t.Errorf("Expected error in field %s, got errors: %v", tt.errorField, errs)
 				}
 				return
@@ -161,6 +190,15 @@ func TestFilterDaftarTindakanRadiologi_Offset(t *testing.T) {
 	if f2.Offset() != 50 {
 		t.Errorf("Expected offset 50 for page 3 with limit 25, got %d", f2.Offset())
 	}
+
+	fOverflow := tindakan.FilterDaftarTindakanRadiologi{Page: math.MaxInt, Limit: 100}
+	if fOverflow.Offset() != math.MaxInt {
+		t.Errorf("Expected math.MaxInt on overflow, got %d", fOverflow.Offset())
+	}
+	fZero := tindakan.FilterDaftarTindakanRadiologi{Page: 0, Limit: 20}
+	if fZero.Offset() != 0 {
+		t.Errorf("Expected 0 for Page<=0, got %d", fZero.Offset())
+	}
 }
 
 func TestFilterDaftarTindakanRadiologi_Validate(t *testing.T) {
@@ -197,6 +235,25 @@ func TestFilterDaftarTindakanRadiologi_Validate(t *testing.T) {
 			expectError: true,
 			errorField:  "keyword",
 		},
+		{
+			name: "Invalid Multibyte UTF-8 Keyword 2 runes (4 bytes)",
+			filter: tindakan.FilterDaftarTindakanRadiologi{
+				Keyword: "äö",
+				Page:    1,
+				Limit:   20,
+			},
+			expectError: true,
+			errorField:  "keyword",
+		},
+		{
+			name: "Valid Multibyte UTF-8 Keyword 3 runes",
+			filter: tindakan.FilterDaftarTindakanRadiologi{
+				Keyword: "äöü",
+				Page:    1,
+				Limit:   20,
+			},
+			expectError: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -206,7 +263,7 @@ func TestFilterDaftarTindakanRadiologi_Validate(t *testing.T) {
 				if errs == nil {
 					t.Fatalf("Expected validation error, got nil")
 				}
-				if _, ok := errs[tt.errorField]; !ok {
+				if _, ok := errs.Fields[tt.errorField]; !ok {
 					t.Errorf("Expected error in field %s, got errors: %v", tt.errorField, errs)
 				}
 				return

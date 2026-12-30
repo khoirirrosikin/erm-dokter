@@ -331,18 +331,18 @@ func (h *Handler) resolveReorderItems(items []ReorderItemRequest, noRawat string
 				return apperror.NewBusinessError("Status ID " + label + " tidak sesuai dengan status lanjut kunjungan")
 			}
 			if items[i].Kode != "" && !strings.EqualFold(items[i].Kode, parsedKode) {
-				return apperror.ValidationError{
+				return apperror.NewValidationError(map[string]string{
 					"items": "Kode tidak sesuai dengan ID " + label + " pada urutan item",
-				}
+				})
 			}
 			items[i].Kode = parsedKode
 		}
 
 		normKode := strings.ToUpper(strings.TrimSpace(items[i].Kode))
 		if seenKode[normKode] {
-			return apperror.ValidationError{
+			return apperror.NewValidationError(map[string]string{
 				"items": "Item '" + items[i].Kode + "' duplikat dalam urutan",
-			}
+			})
 		}
 		seenKode[normKode] = true
 	}

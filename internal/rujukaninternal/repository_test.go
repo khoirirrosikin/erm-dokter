@@ -99,7 +99,7 @@ func TestRepository_QueriesAndDeleteWithKodePoli(t *testing.T) {
 		}
 	})
 
-	t.Run("CekAktivitasDokterKonsulen checks SOAPIE, all 3 Penilaian Medis tables, and Resep", func(t *testing.T) {
+	t.Run("CekAktivitasDokterKonsulen checks SOAPIE, Penilaian Medis, Resep, Resume, Lab PK/PA/MB, and Radiologi", func(t *testing.T) {
 		var capturedSQL string
 		var capturedArgs []driver.NamedValue
 
@@ -117,19 +117,29 @@ func TestRepository_QueriesAndDeleteWithKodePoli(t *testing.T) {
 		if err != nil || !aktif {
 			t.Fatalf("expected aktif=true, got %v (err=%v)", aktif, err)
 		}
-		for _, table := range []string{
-			"pemeriksaan_ralan",
-			"penilaian_medis_ralan",
-			"penilaian_medis_ralan_kandungan",
-			"penilaian_medis_igd",
-			"resep_obat",
+		for _, clause := range []string{
+			"FROM pemeriksaan_ralan WHERE no_rawat = ? AND nip = ?",
+			"FROM penilaian_medis_ralan WHERE no_rawat = ? AND kd_dokter = ?",
+			"FROM penilaian_medis_ralan_kandungan WHERE no_rawat = ? AND kd_dokter = ?",
+			"FROM penilaian_medis_igd WHERE no_rawat = ? AND kd_dokter = ?",
+			"FROM resep_obat WHERE no_rawat = ? AND kd_dokter = ?",
+			"FROM resume_pasien WHERE no_rawat = ? AND kd_dokter = ?",
+			"FROM permintaan_lab WHERE no_rawat = ? AND dokter_perujuk = ?",
+			"FROM permintaan_labpa WHERE no_rawat = ? AND dokter_perujuk = ?",
+			"FROM permintaan_labmb WHERE no_rawat = ? AND dokter_perujuk = ?",
+			"FROM permintaan_radiologi WHERE no_rawat = ? AND dokter_perujuk = ?",
 		} {
-			if !strings.Contains(capturedSQL, table) {
-				t.Fatalf("expected query to check %s, got: %s", table, capturedSQL)
+			if !strings.Contains(capturedSQL, clause) {
+				t.Fatalf("expected query to check %q, got: %s", clause, capturedSQL)
 			}
 		}
-		if len(capturedArgs) != 10 {
-			t.Fatalf("expected 10 query args (5 pairs of no_rawat, kd_dokter), got %d", len(capturedArgs))
+		if len(capturedArgs) != 20 {
+			t.Fatalf("expected 20 query args (10 pairs of no_rawat, kd_dokter), got %d", len(capturedArgs))
+		}
+		for i := 0; i < len(capturedArgs); i += 2 {
+			if capturedArgs[i].Value != "2026/11/12/000001" || capturedArgs[i+1].Value != "DR002" {
+				t.Fatalf("unexpected arg pair at index %d: (%v, %v)", i, capturedArgs[i].Value, capturedArgs[i+1].Value)
+			}
 		}
 	})
 
@@ -150,6 +160,28 @@ func TestRepository_QueriesAndDeleteWithKodePoli(t *testing.T) {
 		}
 		if !strings.Contains(capturedSQL, "FROM jadwal") || !strings.Contains(capturedSQL, "p.status = '1'") || !strings.Contains(capturedSQL, "d.status = '1'") {
 			t.Fatalf("unexpected CekOpsiPoliDokterAktif SQL: %s", capturedSQL)
+		}
+	})
+
+	t.Run("DaftarOpsiPoliDokter includes p.nm_poli and d.nm_dokter in GROUP BY for ONLY_FULL_GROUP_BY", func(t *testing.T) {
+		var capturedSQL string
+		db := sql.OpenDB(&stubRujukanDriver{
+			queryFn: func(query string, _ []driver.NamedValue) ([]string, [][]driver.Value, error) {
+				capturedSQL = query
+				return []string{"kd_poli", "nama_poli", "kd_dokter", "nama_dokter"}, [][]driver.Value{
+					{"INT", "Poli Dalam", "DR002", "dr. Budi"},
+				}, nil
+			},
+		})
+		defer db.Close()
+		repo := NewRepository(db)
+
+		list, err := repo.DaftarOpsiPoliDokter(context.Background(), "DR001", "Dalam")
+		if err != nil || len(list) != 1 {
+			t.Fatalf("unexpected result: len=%d err=%v", len(list), err)
+		}
+		if !strings.Contains(capturedSQL, "GROUP BY j.kd_poli, p.nm_poli, j.kd_dokter, d.nm_dokter") {
+			t.Fatalf("expected ONLY_FULL_GROUP_BY safe GROUP BY clause, got: %s", capturedSQL)
 		}
 	})
 }

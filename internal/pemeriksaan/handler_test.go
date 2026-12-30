@@ -85,6 +85,8 @@ func (m *mockPemeriksaanService) DaftarKesadaranByStatus(ctx context.Context, st
 	return m.DaftarKesadaran(ctx)
 }
 
+func (m *mockPemeriksaanService) SetMaxEditRalanJam(jam int) {}
+
 func authMw(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), middleware.UserClaimKey, &token.Claims{KodeDokter: "DR01"})
@@ -340,6 +342,94 @@ func TestPemeriksaanHandler_KesadaranEnumAndStatusLanjut(t *testing.T) {
 			if rrRanap.Code != http.StatusOK {
 				t.Fatalf("expected 200 on ranap for %q, got %d: %s", ranapOnly, rrRanap.Code, rrRanap.Body.String())
 			}
+		}
+	})
+}
+
+func TestPemeriksaanHandler_SimpanOrderSanitizeValidateThenNoRawatCheck(t *testing.T) {
+	encKunjungan, _ := crypto.Encrypt("2026/09/03/000001", testEncKey)
+	now := time.Now()
+	mockSvc := &mockPemeriksaanService{
+		simpanPemeriksaanFn: func(ctx context.Context, kodeDokter string, statusLanjut shared.StatusLanjut, req pemeriksaan.SimpanPemeriksaanRequest) (*pemeriksaan.Pemeriksaan, error) {
+			return &pemeriksaan.Pemeriksaan{NoRawat: req.NoRawat, DataPemeriksaan: req.DataPemeriksaan}, nil
+		},
+	}
+
+	handler := pemeriksaan.NewHandler(mockSvc, testEncKey)
+	mux := http.NewServeMux()
+	noOpMw := func(next http.HandlerFunc) http.HandlerFunc { return next }
+	handler.RegisterRoutes(mux, authMw, noOpMw)
+
+	t.Run("no_rawat dengan spasi tetap lolos karena Sanitize dijalankan sebelum cek mismatch", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]any{
+			"no_rawat":              "  2026/09/03/000001  ",
+			"tanggal_pemeriksaan":   now.Format("2006-01-02"),
+			"jam_pemeriksaan":       now.Format("15:04:05"),
+			"kesadaran":             "Compos Mentis",
+			"keluhan":               "Demam",
+			"pemeriksaan":           "Normal",
+			"penilaian":             "Febris",
+			"rencana_tindak_lanjut": "Kontrol",
+			"instruksi":             "Istirahat",
+			"evaluasi":              "Baik",
+		})
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/v1/pemeriksaan/ralan/"+encKunjungan, bytes.NewReader(body)))
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("expected 201, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("no_rawat kosong mengembalikan validation error bukan mismatch", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]any{
+			"no_rawat":              "",
+			"kesadaran":             "Compos Mentis",
+			"keluhan":               "Demam",
+			"pemeriksaan":           "Normal",
+			"penilaian":             "Febris",
+			"rencana_tindak_lanjut": "Kontrol",
+			"instruksi":             "Istirahat",
+			"evaluasi":              "Baik",
+		})
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/v1/pemeriksaan/ralan/"+encKunjungan, bytes.NewReader(body)))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			Message string            `json:"message"`
+			Errors  map[string]string `json:"errors"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+		if resp.Message != "Validasi gagal" {
+			t.Fatalf("expected validation error message, got %q (%s)", resp.Message, rr.Body.String())
+		}
+	})
+
+	t.Run("no_rawat tidak cocok mengembalikan pesan mismatch yang benar", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]any{
+			"no_rawat":              "2026/09/03/999999",
+			"tanggal_pemeriksaan":   now.Format("2006-01-02"),
+			"jam_pemeriksaan":       now.Format("15:04:05"),
+			"kesadaran":             "Compos Mentis",
+			"keluhan":               "Demam",
+			"pemeriksaan":           "Normal",
+			"penilaian":             "Febris",
+			"rencana_tindak_lanjut": "Kontrol",
+			"instruksi":             "Istirahat",
+			"evaluasi":              "Baik",
+		})
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/v1/pemeriksaan/ralan/"+encKunjungan, bytes.NewReader(body)))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+		}
+		var resp struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+		if resp.Message != "Nomor rawat pada data pemeriksaan tidak sesuai dengan ID kunjungan" {
+			t.Fatalf("unexpected mismatch message: %q", resp.Message)
 		}
 	})
 }

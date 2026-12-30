@@ -32,7 +32,7 @@ func (s *service) RiwayatResumePasienRanapByNoRM(ctx context.Context, noRM strin
 }
 
 func (s *service) SimpanResumePasienRanap(ctx context.Context, noRawat, kodeDokter string, req SimpanResumePasienRanapRequest) (*ResumePasienRanap, error) {
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, shared.StatusLanjutRawatInap, "disimpan"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokter, true, noRawat, shared.StatusLanjutRawatInap, "disimpan"); err != nil {
 		return nil, err
 	}
 
@@ -68,11 +68,11 @@ func (s *service) UpdateResumePasienRanap(ctx context.Context, kodeDokterLogin, 
 		return nil, err
 	}
 
-	if err := s.validasiKepemilikanDokter(existing.KodeDokter, existing.NamaDokter, kodeDokterLogin, noRawat, "mengubah"); err != nil {
+	if err := s.validasiKepemilikanDokter(existing.KodeDokter, existing.NamaDokter, kodeDokterLogin, noRawat, "diubah"); err != nil {
 		return nil, err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, shared.StatusLanjutRawatInap, "diubah"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, shared.StatusLanjutRawatInap, "diubah"); err != nil {
 		return nil, err
 	}
 
@@ -99,11 +99,11 @@ func (s *service) HapusResumePasienRanap(ctx context.Context, kodeDokterLogin, n
 		return err
 	}
 
-	if err := s.validasiKepemilikanDokter(existing.KodeDokter, existing.NamaDokter, kodeDokterLogin, noRawat, "menghapus"); err != nil {
+	if err := s.validasiKepemilikanDokter(existing.KodeDokter, existing.NamaDokter, kodeDokterLogin, noRawat, "dihapus"); err != nil {
 		return err
 	}
 
-	if err := s.validasiRegistrasiDanStatus(ctx, noRawat, shared.StatusLanjutRawatInap, "dihapus"); err != nil {
+	if err := s.validasiRegistrasiDanStatus(ctx, kodeDokterLogin, true, noRawat, shared.StatusLanjutRawatInap, "dihapus"); err != nil {
 		return err
 	}
 

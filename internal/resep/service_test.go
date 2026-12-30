@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ type mockRepository struct {
 	daftarAturanPakaiFunc        func(ctx context.Context, keyword string) ([]resep.AturanPakai, error)
 	daftarMetodeRacikFunc        func(ctx context.Context) ([]resep.MetodeRacik, error)
 	cekKeberadaanMetodeRacikFunc func(ctx context.Context, listKodeRacik []string) (map[string]bool, error)
+	cekBridgingApotekBPJSFunc    func(ctx context.Context, noResep string) (bool, error)
 	hapusResepFunc               func(ctx context.Context, noResep string) error
 	updateResepFunc              func(ctx context.Context, noResep string, req resep.SimpanResepRequest) (*resep.Resep, error)
 }
@@ -81,6 +83,13 @@ func (m *mockRepository) CekKeberadaanMetodeRacik(ctx context.Context, listKodeR
 	return res, nil
 }
 
+func (m *mockRepository) CekBridgingApotekBPJS(ctx context.Context, noResep string) (bool, error) {
+	if m.cekBridgingApotekBPJSFunc != nil {
+		return m.cekBridgingApotekBPJSFunc(ctx, noResep)
+	}
+	return false, nil
+}
+
 func (m *mockRepository) HapusResep(ctx context.Context, noResep string) error {
 	if m.hapusResepFunc != nil {
 		return m.hapusResepFunc(ctx, noResep)
@@ -99,6 +108,14 @@ type mockRawatJalanService struct {
 	rawatjalan.Service
 	getWaktuRegistrasiFunc func(ctx context.Context, noRawat string) (string, string, bool, error)
 	getInfoRegistrasiFunc  func(ctx context.Context, noRawat string) (*rawatjalan.InfoRegistrasiPasien, error)
+	cekAksesKunjunganFunc  func(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error)
+}
+
+func (m *mockRawatJalanService) CekAksesKunjungan(ctx context.Context, noRawat string, kodeDokter string) (bool, bool, error) {
+	if m.cekAksesKunjunganFunc != nil {
+		return m.cekAksesKunjunganFunc(ctx, noRawat, kodeDokter)
+	}
+	return true, true, nil
 }
 
 func (m *mockRawatJalanService) GetWaktuRegistrasi(ctx context.Context, noRawat string) (string, string, bool, error) {
@@ -548,7 +565,7 @@ func TestSimpanResep_WaktuSebelumRegistrasi(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error peresepan before registration, got nil")
 	}
-	var valErr apperror.ValidationError
+	var valErr *apperror.ValidationError
 	if !errors.As(err, &valErr) {
 		t.Errorf("expected ValidationError, got %T", err)
 	}
@@ -735,8 +752,8 @@ func TestSimpanResep_StatusKamarInap(t *testing.T) {
 			JamPeresepan:     inputAfterCheckout.Format("15:04:05"),
 		}
 		_, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatInap, req)
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["tanggal_peresepan"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["tanggal_peresepan"] == "" {
 			t.Fatalf("expected ValidationError on tanggal_peresepan when input > checkout, got %v", err)
 		}
 	})
@@ -852,15 +869,15 @@ func TestSimpanResep_ObatNotFound(t *testing.T) {
 		t.Fatal("expected ValidationError for non-existent medicines, got nil")
 	}
 
-	var valErr apperror.ValidationError
+	var valErr *apperror.ValidationError
 	if !errors.As(err, &valErr) {
 		t.Fatalf("expected ValidationError, got %T", err)
 	}
 
-	if _, exists := valErr["resep_dokter[0].id_obat"]; !exists {
+	if _, exists := valErr.Fields["resep_dokter[0].id_obat"]; !exists {
 		t.Errorf("expected error for resep_dokter[0].id_obat, got %v", valErr)
 	}
-	if _, exists := valErr["resep_racikan[0].detail[0].id_obat"]; !exists {
+	if _, exists := valErr.Fields["resep_racikan[0].detail[0].id_obat"]; !exists {
 		t.Errorf("expected error for resep_racikan[0].detail[0].id_obat, got %v", valErr)
 	}
 }
@@ -922,12 +939,12 @@ func TestSimpanResep_MetodeRacikNotFound(t *testing.T) {
 		t.Fatal("expected ValidationError for non-existent metode racik, got nil")
 	}
 
-	var valErr apperror.ValidationError
+	var valErr *apperror.ValidationError
 	if !errors.As(err, &valErr) {
 		t.Fatalf("expected ValidationError, got %T", err)
 	}
 
-	if _, exists := valErr["resep_racikan[0].kode_racik"]; !exists {
+	if _, exists := valErr.Fields["resep_racikan[0].kode_racik"]; !exists {
 		t.Errorf("expected error for resep_racikan[0].kode_racik, got %v", valErr)
 	}
 }
@@ -1702,7 +1719,7 @@ func TestUpdateResep_ObatNotFound(t *testing.T) {
 		t.Fatal("expected error when obat is not found, got nil")
 	}
 
-	var valErr apperror.ValidationError
+	var valErr *apperror.ValidationError
 	if !errors.As(err, &valErr) {
 		t.Fatalf("expected ValidationError, got %T: %v", err, err)
 	}
@@ -1766,7 +1783,7 @@ func TestUpdateResep_MetodeRacikNotFound(t *testing.T) {
 		t.Fatal("expected error when metode racik is not found, got nil")
 	}
 
-	var valErr apperror.ValidationError
+	var valErr *apperror.ValidationError
 	if !errors.As(err, &valErr) {
 		t.Fatalf("expected ValidationError, got %T: %v", err, err)
 	}
@@ -2016,8 +2033,8 @@ func TestSimpanResep_DuplicateKodeObatValidation(t *testing.T) {
 				{ItemObatInput: resep.ItemObatInput{KodeObat: "OB001", Jumlah: 10}, AturanPakai: "2x1"},
 			},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["resep_dokter[1].id_obat"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["resep_dokter[1].id_obat"] == "" {
 			t.Fatalf("expected ValidationError on resep_dokter[1].id_obat, got %v", err)
 		}
 	})
@@ -2040,8 +2057,8 @@ func TestSimpanResep_DuplicateKodeObatValidation(t *testing.T) {
 				},
 			},
 		})
-		var valErr apperror.ValidationError
-		if !errors.As(err, &valErr) || valErr["resep_racikan[0].detail[1].id_obat"] == "" {
+		var valErr *apperror.ValidationError
+		if !errors.As(err, &valErr) || valErr.Fields["resep_racikan[0].detail[1].id_obat"] == "" {
 			t.Fatalf("expected ValidationError on resep_racikan[0].detail[1].id_obat, got %v", err)
 		}
 	})
@@ -2342,6 +2359,528 @@ func TestResep_Bug35_PutPreservesTimestampAndPostAutoClampsPostKRS(t *testing.T)
 		}
 		if capturedReq.TanggalPeresepan != checkout.Format("2006-01-02") || capturedReq.JamPeresepan != checkout.Format("15:04:05") {
 			t.Fatalf("expected clamped timestamp %s %s, got %s %s", checkout.Format("2006-01-02"), checkout.Format("15:04:05"), capturedReq.TanggalPeresepan, capturedReq.JamPeresepan)
+		}
+	})
+}
+
+func TestResep_Batch4PolicyAuthBridgingAndDaftar404(t *testing.T) {
+	noRawat := "2026/09/05/000001"
+	noResep := "202609050001"
+
+	t.Run("Ralan default 24 jam menolak pada 25 jam dan SetMaxEditRalanJam dapat override", func(t *testing.T) {
+		reg25h := time.Now().Add(-25 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: reg25h.Format("2006-01-02"),
+					JamRegistrasi:     reg25h.Format("15:04:05"),
+					KodeDokter:        "DK001",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+		}
+		repo := &mockRepository{
+			simpanResepFunc: func(ctx context.Context, kd string, st shared.StatusLanjut, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				return &resep.Resep{NoResep: noResep, NoRawat: req.NoRawat, KodeDokter: kd, Status: "ralan"}, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		req := resep.SimpanResepRequest{
+			NoRawat:          noRawat,
+			TanggalPeresepan: time.Now().Add(-1 * time.Hour).Format("2006-01-02"),
+			JamPeresepan:     time.Now().Add(-1 * time.Hour).Format("15:04:05"),
+			ResepDokter:      []resep.ResepDokterInput{{ItemObatInput: resep.ItemObatInput{KodeObat: "OB01", Jumlah: 5}, AturanPakai: "3x1"}},
+		}
+
+		_, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatJalan, req)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) || !strings.Contains(err.Error(), "24 jam") {
+			t.Fatalf("expected ForbiddenError mentioning 24 jam, got %v", err)
+		}
+
+		svc.SetMaxEditRalanJam(30)
+		if _, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatJalan, req); err != nil {
+			t.Fatalf("expected success after SetMaxEditRalanJam(30), got %v", err)
+		}
+
+		svc.SetMaxEditRalanJam(0) // reset ke default 24
+		_, err = svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatJalan, req)
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError after resetting maxEditRalanJam to default 24, got %v", err)
+		}
+	})
+
+	t.Run("Ranap pasca-keluar tetap menggunakan batas 48 jam meski Ralan 24 jam", func(t *testing.T) {
+		reg := time.Now().Add(-72 * time.Hour)
+		checkout30h := time.Now().Add(-30 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: reg.Format("2006-01-02"),
+					JamRegistrasi:     reg.Format("15:04:05"),
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+		}
+		ri := &mockRawatInapService{
+			cekStatusKamarInapFunc: func(ctx context.Context, nr string) (bool, bool, error) {
+				return false, true, nil
+			},
+			getWaktuKeluarTerakhirFunc: func(ctx context.Context, nr string) (string, string, error) {
+				return checkout30h.Format("2006-01-02"), checkout30h.Format("15:04:05"), nil
+			},
+		}
+		repo := &mockRepository{
+			simpanResepFunc: func(ctx context.Context, kd string, st shared.StatusLanjut, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				return &resep.Resep{NoResep: noResep, NoRawat: req.NoRawat, KodeDokter: kd, Status: "ranap"}, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, ri, &mockObatService{}, 48, logger.New())
+		waktuInput := checkout30h.Add(-1 * time.Hour)
+		req := resep.SimpanResepRequest{
+			NoRawat:          noRawat,
+			TanggalPeresepan: waktuInput.Format("2006-01-02"),
+			JamPeresepan:     waktuInput.Format("15:04:05"),
+			ResepDokter:      []resep.ResepDokterInput{{ItemObatInput: resep.ItemObatInput{KodeObat: "OB01", Jumlah: 5}, AturanPakai: "3x1"}},
+		}
+
+		if _, err := svc.SimpanResep(context.Background(), "DK001", shared.StatusLanjutRawatInap, req); err != nil {
+			t.Fatalf("expected Ranap at 30h post-checkout to be allowed within 48h window, got %v", err)
+		}
+	})
+
+	t.Run("SimpanResep Ralan menolak 403 jika dokter bukan DPJP/konsulen", func(t *testing.T) {
+		now := time.Now().Add(-1 * time.Hour)
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "DK_DPJP",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				return true, false, nil
+			},
+		}
+
+		svc := resep.NewService(&mockRepository{}, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		req := resep.SimpanResepRequest{
+			NoRawat:          noRawat,
+			TanggalPeresepan: time.Now().Format("2006-01-02"),
+			JamPeresepan:     time.Now().Format("15:04:05"),
+			ResepDokter:      []resep.ResepDokterInput{{ItemObatInput: resep.ItemObatInput{KodeObat: "OB01", Jumlah: 5}, AturanPakai: "3x1"}},
+		}
+
+		_, err := svc.SimpanResep(context.Background(), "DK_LAIN", shared.StatusLanjutRawatJalan, req)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError for unauthorized Ralan doctor, got %v", err)
+		}
+	})
+
+	t.Run("UpdateResep ditolak 403 jika terhubung bridging Apotek BPJS (preflight dan race fallback)", func(t *testing.T) {
+		now := time.Now().Add(-1 * time.Hour)
+		baseResep := &resep.Resep{
+			NoResep:          noResep,
+			NoRawat:          noRawat,
+			TanggalPeresepan: now.Format("2006-01-02"),
+			JamPeresepan:     now.Format("15:04:05"),
+			KodeDokter:       "DK001",
+			Status:           "ralan",
+		}
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        "DK001",
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+		}
+		req := resep.SimpanResepRequest{
+			NoRawat:     noRawat,
+			ResepDokter: []resep.ResepDokterInput{{ItemObatInput: resep.ItemObatInput{KodeObat: "OB01", Jumlah: 5}, AturanPakai: "3x1"}},
+		}
+
+		// Preflight check
+		repoPreflight := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			cekBridgingApotekBPJSFunc: func(ctx context.Context, nr string) (bool, error) {
+				return true, nil
+			},
+		}
+		svc1 := resep.NewService(repoPreflight, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		_, err := svc1.UpdateResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan, req)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError on bridged resep preflight, got %v", err)
+		}
+
+		// Race fallback: preflight false, UPDATE returns sql.ErrNoRows, re-check bridged true
+		checkCount := 0
+		repoRace := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			cekBridgingApotekBPJSFunc: func(ctx context.Context, nr string) (bool, error) {
+				checkCount++
+				return checkCount > 1, nil
+			},
+			updateResepFunc: func(ctx context.Context, nr string, r resep.SimpanResepRequest) (*resep.Resep, error) {
+				return nil, sql.ErrNoRows
+			},
+		}
+		svc2 := resep.NewService(repoRace, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		_, err = svc2.UpdateResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan, req)
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError on bridged resep race fallback, got %v", err)
+		}
+	})
+
+	t.Run("DaftarResep mengembalikan 404 jika kunjungan tidak ditemukan", func(t *testing.T) {
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return nil, apperror.NewNotFoundError("Data registrasi kunjungan pasien tidak ditemukan")
+			},
+		}
+		svc := resep.NewService(&mockRepository{}, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		_, _, err := svc.DaftarResep(context.Background(), "2026/99/99/999999", shared.StatusLanjutRawatJalan, resep.FilterDaftarResep{Page: 1, Limit: 5})
+		var notFound *apperror.NotFoundError
+		if !errors.As(err, &notFound) {
+			t.Fatalf("expected NotFoundError when visit does not exist, got %v", err)
+		}
+	})
+}
+
+func TestHapusResep_BridgingApotekBPJSGuard(t *testing.T) {
+	now := time.Now().Add(-1 * time.Hour)
+	noRawat := "2026/09/05/000001"
+	noResep := "202609050001"
+	baseResep := &resep.Resep{
+		NoResep:          noResep,
+		NoRawat:          noRawat,
+		TanggalPeresepan: now.Format("2006-01-02"),
+		JamPeresepan:     now.Format("15:04:05"),
+		KodeDokter:       "DK001",
+		Status:           "ralan",
+	}
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodeDokter:        "DK001",
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+			}, nil
+		},
+	}
+
+	t.Run("Preflight CekBridgingApotekBPJS=true menolak 403 dan tidak memanggil repo.HapusResep", func(t *testing.T) {
+		deleteCalled := false
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			cekBridgingApotekBPJSFunc: func(ctx context.Context, nr string) (bool, error) {
+				return true, nil
+			},
+			hapusResepFunc: func(ctx context.Context, nr string) error {
+				deleteCalled = true
+				return nil
+			},
+		}
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		err := svc.HapusResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError on bridged resep preflight delete, got %T (%v)", err, err)
+		}
+		if !strings.Contains(err.Error(), "bridging Apotek BPJS") {
+			t.Errorf("expected bridging message, got %q", err.Error())
+		}
+		if deleteCalled {
+			t.Fatal("expected repo.HapusResep not to be called when preflight bridging check is true")
+		}
+	})
+
+	t.Run("Preflight CekBridgingApotekBPJS error diteruskan tanpa memanggil repo.HapusResep", func(t *testing.T) {
+		deleteCalled := false
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			cekBridgingApotekBPJSFunc: func(ctx context.Context, nr string) (bool, error) {
+				return false, errors.New("db error")
+			},
+			hapusResepFunc: func(ctx context.Context, nr string) error {
+				deleteCalled = true
+				return nil
+			},
+		}
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		if err := svc.HapusResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan); err == nil {
+			t.Fatal("expected error when CekBridgingApotekBPJS fails, got nil")
+		}
+		if deleteCalled {
+			t.Fatal("expected repo.HapusResep not to be called when CekBridgingApotekBPJS fails")
+		}
+	})
+
+	t.Run("Race fallback: preflight false, DELETE sql.ErrNoRows karena bridging serentak -> 403 ForbiddenError", func(t *testing.T) {
+		checkCount := 0
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			cekBridgingApotekBPJSFunc: func(ctx context.Context, nr string) (bool, error) {
+				checkCount++
+				return checkCount > 1, nil
+			},
+			hapusResepFunc: func(ctx context.Context, nr string) error {
+				return sql.ErrNoRows
+			},
+		}
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		err := svc.HapusResep(context.Background(), "DK001", noRawat, noResep, shared.StatusLanjutRawatJalan)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError on bridged resep race fallback delete, got %T (%v)", err, err)
+		}
+		if !strings.Contains(err.Error(), "bridging Apotek BPJS") {
+			t.Errorf("expected bridging message, got %q", err.Error())
+		}
+	})
+}
+
+func TestUpdateResep_UsesNoRawatParamForRegistrationValidation(t *testing.T) {
+	now := time.Now().Add(-1 * time.Hour)
+	paramNoRawat := "2026/09/05/000001"
+	noResep := "202609050001"
+	var validatedNoRawat string
+
+	repo := &mockRepository{
+		detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+			return &resep.Resep{
+				NoResep:          noResep,
+				NoRawat:          paramNoRawat,
+				TanggalPeresepan: now.Format("2006-01-02"),
+				JamPeresepan:     now.Format("15:04:05"),
+				KodeDokter:       "DK001",
+				Status:           "ralan",
+			}, nil
+		},
+		updateResepFunc: func(ctx context.Context, nr string, req resep.SimpanResepRequest) (*resep.Resep, error) {
+			return &resep.Resep{
+				NoResep:          nr,
+				NoRawat:          paramNoRawat,
+				TanggalPeresepan: now.Format("2006-01-02"),
+				JamPeresepan:     now.Format("15:04:05"),
+				KodeDokter:       "DK001",
+				Status:           "ralan",
+			}, nil
+		},
+	}
+	rj := &mockRawatJalanService{
+		getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+			validatedNoRawat = nr
+			return &rawatjalan.InfoRegistrasiPasien{
+				TanggalRegistrasi: now.Format("2006-01-02"),
+				JamRegistrasi:     now.Format("15:04:05"),
+				KodeDokter:        "DK001",
+				KodePenjamin:      "UMU",
+				StatusBayar:       "Belum Bayar",
+			}, nil
+		},
+	}
+
+	svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+	req := resep.SimpanResepRequest{
+		NoRawat: "2026/09/05/999999", // berbeda/kosong pada body; service harus memakai parameter noRawat
+		ResepDokter: []resep.ResepDokterInput{
+			{
+				ItemObatInput: resep.ItemObatInput{KodeObat: "OBAT001", Jumlah: 5},
+				AturanPakai:   "3x1",
+			},
+		},
+	}
+
+	if _, err := svc.UpdateResep(context.Background(), "DK001", paramNoRawat, noResep, shared.StatusLanjutRawatJalan, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if validatedNoRawat != paramNoRawat {
+		t.Errorf("expected validasiRegistrasiDanStatus to use param noRawat %q, got %q", paramNoRawat, validatedNoRawat)
+	}
+}
+
+func TestResepRalan_UpdateAndHapus_CekAksesKunjungan(t *testing.T) {
+	now := time.Now().Add(-1 * time.Hour)
+	noRawat := "2026/09/05/000010"
+	noResep := "202609050010"
+	dokterDPJP := "DK_DPJP"
+	dokterKonsulen := "DK_KONSULEN"
+
+	baseResep := &resep.Resep{
+		NoResep:          noResep,
+		NoRawat:          noRawat,
+		TanggalPeresepan: now.Format("2006-01-02"),
+		JamPeresepan:     now.Format("15:04:05"),
+		KodeDokter:       dokterKonsulen,
+		Status:           "ralan",
+	}
+
+	reqUpdate := resep.SimpanResepRequest{
+		NoRawat: noRawat,
+		ResepDokter: []resep.ResepDokterInput{
+			{ItemObatInput: resep.ItemObatInput{KodeObat: "OB001", Jumlah: 5}, AturanPakai: "3x1"},
+		},
+	}
+
+	t.Run("UpdateResep Ralan menolak 403 saat rujukan konsulen sudah dicabut", func(t *testing.T) {
+		updateCalled := false
+		cekAksesCalled := false
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			updateResepFunc: func(ctx context.Context, nr string, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				updateCalled = true
+				return baseResep, nil
+			},
+		}
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        dokterDPJP,
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				cekAksesCalled = true
+				if nr != noRawat || kd != dokterKonsulen {
+					t.Errorf("unexpected CekAksesKunjungan args: noRawat=%q kodeDokter=%q", nr, kd)
+				}
+				return true, false, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		_, err := svc.UpdateResep(context.Background(), dokterKonsulen, noRawat, noResep, shared.StatusLanjutRawatJalan, reqUpdate)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError when konsulen access revoked on UpdateResep, got %T (%v)", err, err)
+		}
+		if !strings.Contains(err.Error(), "mengubah resep") {
+			t.Errorf("expected error message mentioning 'mengubah resep', got %q", err.Error())
+		}
+		if !cekAksesCalled {
+			t.Fatal("expected CekAksesKunjungan to be called on UpdateResep Ralan")
+		}
+		if updateCalled {
+			t.Fatal("expected repo.UpdateResep not to be called when access is revoked")
+		}
+	})
+
+	t.Run("HapusResep Ralan menolak 403 saat rujukan konsulen sudah dicabut", func(t *testing.T) {
+		deleteCalled := false
+		cekAksesCalled := false
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			hapusResepFunc: func(ctx context.Context, nr string) error {
+				deleteCalled = true
+				return nil
+			},
+		}
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        dokterDPJP,
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				cekAksesCalled = true
+				if nr != noRawat || kd != dokterKonsulen {
+					t.Errorf("unexpected CekAksesKunjungan args: noRawat=%q kodeDokter=%q", nr, kd)
+				}
+				return true, false, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		err := svc.HapusResep(context.Background(), dokterKonsulen, noRawat, noResep, shared.StatusLanjutRawatJalan)
+		var forbidden *apperror.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Fatalf("expected ForbiddenError when konsulen access revoked on HapusResep, got %T (%v)", err, err)
+		}
+		if !strings.Contains(err.Error(), "menghapus resep") {
+			t.Errorf("expected error message mentioning 'menghapus resep', got %q", err.Error())
+		}
+		if !cekAksesCalled {
+			t.Fatal("expected CekAksesKunjungan to be called on HapusResep Ralan")
+		}
+		if deleteCalled {
+			t.Fatal("expected repo.HapusResep not to be called when access is revoked")
+		}
+	})
+
+	t.Run("UpdateResep dan HapusResep Ralan berhasil saat konsulen masih memiliki rujukan aktif", func(t *testing.T) {
+		cekAksesCalls := 0
+		repo := &mockRepository{
+			detailResepFunc: func(ctx context.Context, nr string) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			updateResepFunc: func(ctx context.Context, nr string, req resep.SimpanResepRequest) (*resep.Resep, error) {
+				return baseResep, nil
+			},
+			hapusResepFunc: func(ctx context.Context, nr string) error {
+				return nil
+			},
+		}
+		rj := &mockRawatJalanService{
+			getInfoRegistrasiFunc: func(ctx context.Context, nr string) (*rawatjalan.InfoRegistrasiPasien, error) {
+				return &rawatjalan.InfoRegistrasiPasien{
+					TanggalRegistrasi: now.Format("2006-01-02"),
+					JamRegistrasi:     now.Format("15:04:05"),
+					KodeDokter:        dokterDPJP,
+					KodePenjamin:      "UMU",
+					StatusBayar:       "Belum Bayar",
+				}, nil
+			},
+			cekAksesKunjunganFunc: func(ctx context.Context, nr, kd string) (bool, bool, error) {
+				cekAksesCalls++
+				return true, true, nil
+			},
+		}
+
+		svc := resep.NewService(repo, rj, &mockRawatInapService{}, &mockObatService{}, 48, logger.New())
+		if _, err := svc.UpdateResep(context.Background(), dokterKonsulen, noRawat, noResep, shared.StatusLanjutRawatJalan, reqUpdate); err != nil {
+			t.Fatalf("expected UpdateResep to succeed for active konsulen, got %v", err)
+		}
+		if err := svc.HapusResep(context.Background(), dokterKonsulen, noRawat, noResep, shared.StatusLanjutRawatJalan); err != nil {
+			t.Fatalf("expected HapusResep to succeed for active konsulen, got %v", err)
+		}
+		if cekAksesCalls != 2 {
+			t.Fatalf("expected CekAksesKunjungan called 2 times, got %d", cekAksesCalls)
 		}
 	})
 }

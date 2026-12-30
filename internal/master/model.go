@@ -1,10 +1,18 @@
 package master
 
 import (
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erm-dokter/internal/shared/apperror"
+)
+
+const (
+	defaultMasterICDLimit = 20
+	maxMasterICDLimit     = 100
+	maxMasterICDPage      = 10000
 )
 
 type ItemMaster struct {
@@ -49,28 +57,39 @@ type FilterMasterICD struct {
 func (f *FilterMasterICD) Sanitize() {
 	if f.Page <= 0 {
 		f.Page = 1
+	} else if f.Page > maxMasterICDPage {
+		f.Page = maxMasterICDPage
 	}
 	if f.Limit <= 0 {
-		f.Limit = 20
-	} else if f.Limit > 100 {
-		f.Limit = 100
+		f.Limit = defaultMasterICDLimit
+	} else if f.Limit > maxMasterICDLimit {
+		f.Limit = maxMasterICDLimit
 	}
 	f.Keyword = strings.TrimSpace(f.Keyword)
 }
 
 func (f FilterMasterICD) Offset() int {
-	return (f.Page - 1) * f.Limit
+	if f.Page <= 1 || f.Limit <= 0 {
+		return 0
+	}
+	pageMinusOne := int64(f.Page - 1)
+	limit64 := int64(f.Limit)
+	if pageMinusOne > int64(math.MaxInt)/limit64 {
+		return math.MaxInt
+	}
+	return int(pageMinusOne * limit64)
 }
 
-func (f FilterMasterICD) Validate() apperror.ValidationError {
-	errs := make(apperror.ValidationError)
+func (f FilterMasterICD) Validate() *apperror.ValidationError {
+	errs := make(map[string]string)
 
-	if f.Keyword != "" && len(f.Keyword) < 3 {
+	keyword := strings.TrimSpace(f.Keyword)
+	if keyword != "" && utf8.RuneCountInString(keyword) < 3 {
 		errs["keyword"] = "Kata kunci pencarian minimal 3 karakter"
 	}
 
 	if len(errs) > 0 {
-		return errs
+		return apperror.NewValidationError(errs)
 	}
 	return nil
 }

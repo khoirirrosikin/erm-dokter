@@ -17,7 +17,7 @@ const (
 	MaxLogPayloadBytes  = 500
 )
 
-var reSensitiveData = regexp.MustCompile(`(?i)("(?:password|pin|token|secret|api_?key)"\s*:\s*)("[^"]*"?|[^,\}\]]*)`)
+var reSensitiveData = regexp.MustCompile(`(?i)("(?:password|pin|token|secret|api_?key)"\s*:\s*)("(?:\\[\s\S]|[^"\\])*\\?"?|[^,\}\]]*)`)
 
 func MaskSensitiveData(raw string) string {
 	return reSensitiveData.ReplaceAllString(raw, `${1}"***"`)
@@ -91,17 +91,30 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any, maxBytes
 	}
 
 	if err := json.Unmarshal(bodyBytes, target); err != nil {
-		masked := MaskSensitiveData(trimmed)
-		if len(masked) > MaxLogPayloadBytes {
-			masked = masked[:MaxLogPayloadBytes] + "... (dipotong)"
-		}
-
 		apperror.HandleError(w, apperror.NewBusinessError(
 			clientMsg,
-			fmt.Sprintf("Gagal decode payload JSON: %v (payload: %s)", err, masked),
+			formatJSONDecodeError(err),
 		))
 		return false
 	}
 
 	return true
+}
+
+func formatJSONDecodeError(err error) string {
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return fmt.Sprintf("Gagal decode payload JSON (syntax error pada offset %d): %s", syntaxErr.Offset, syntaxErr.Error())
+	}
+
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return fmt.Sprintf("Gagal decode payload JSON (tipe tidak sesuai pada field %q, target %v, offset %d)", typeErr.Field, typeErr.Type, typeErr.Offset)
+	}
+
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return "Gagal decode payload JSON (unexpected EOF)"
+	}
+
+	return fmt.Sprintf("Gagal decode payload JSON (%T)", err)
 }

@@ -118,13 +118,13 @@ func TestObatService_DaftarObat(t *testing.T) {
 
 	invalidOrderFilter := FilterDaftarObat{OrderBy: "invalid_column", SortOrder: "ASC"}
 	invalidOrderFilter.Sanitize()
-	if errs := invalidOrderFilter.Validate(); errs == nil || errs["order_by"] == "" {
+	if errs := invalidOrderFilter.Validate(); errs == nil || errs.Fields["order_by"] == "" {
 		t.Errorf("expected validation error for invalid order_by, got %v", errs)
 	}
 
 	invalidSortFilter := FilterDaftarObat{SortOrder: "SIDEWAYS"}
 	invalidSortFilter.Sanitize()
-	if errs := invalidSortFilter.Validate(); errs == nil || errs["sort_order"] == "" {
+	if errs := invalidSortFilter.Validate(); errs == nil || errs.Fields["sort_order"] == "" {
 		t.Errorf("expected validation error for invalid sort_order, got %v", errs)
 	}
 
@@ -133,7 +133,7 @@ func TestObatService_DaftarObat(t *testing.T) {
 	if validationErr == nil {
 		t.Fatal("expected validation error for keyword < 3 chars, got nil")
 	}
-	if _, exists := validationErr["keyword"]; !exists {
+	if _, exists := validationErr.Fields["keyword"]; !exists {
 		t.Error("expected validation error for 'keyword'")
 	}
 
@@ -276,7 +276,7 @@ func TestFilterDaftarObat_SanitizeTrimsWhitespaceAndValidatesRunes(t *testing.T)
 
 	shortUTF8 := FilterDaftarObat{Keyword: "éé"}
 	shortUTF8.Sanitize()
-	if errs := shortUTF8.Validate(); errs == nil || errs["keyword"] == "" {
+	if errs := shortUTF8.Validate(); errs == nil || errs.Fields["keyword"] == "" {
 		t.Fatalf("expected 2-rune UTF-8 keyword to fail min-3-char validation, got %v", errs)
 	}
 }

@@ -309,3 +309,45 @@ func TestConfig_Validate_AppEnvUserKeyPasswordKeyAndLabPA(t *testing.T) {
 	}
 }
 
+func TestConfigLoad_DefaultPortAndMaxEditHours(t *testing.T) {
+	t.Setenv("APP_PORT", "")
+	t.Setenv("MAX_EDIT_REKAM_MEDIS_JAM", "")
+	t.Setenv("MAX_EDIT_REKAM_MEDIS_RALAN_JAM", "")
+	t.Setenv("MAX_EDIT_REKAM_MEDIS_RANAP_JAM", "")
+
+	cfgDefault := config.Load()
+	if cfgDefault.AppPort != "8082" {
+		t.Errorf("Expected default AppPort '8082', got %q", cfgDefault.AppPort)
+	}
+	if cfgDefault.MaxEditRekamMedisJam != 48 {
+		t.Errorf("Expected default MaxEditRekamMedisJam 48, got %d", cfgDefault.MaxEditRekamMedisJam)
+	}
+	if cfgDefault.MaxEditRekamMedisRalanJam != 24 {
+		t.Errorf("Expected default MaxEditRekamMedisRalanJam 24, got %d", cfgDefault.MaxEditRekamMedisRalanJam)
+	}
+	if cfgDefault.MaxEditRekamMedisRanapJam != 48 {
+		t.Errorf("Expected default MaxEditRekamMedisRanapJam 48, got %d", cfgDefault.MaxEditRekamMedisRanapJam)
+	}
+
+	t.Setenv("MAX_EDIT_REKAM_MEDIS_JAM", "72")
+	cfgFallback := config.Load()
+	if cfgFallback.MaxEditRekamMedisJam != 72 {
+		t.Errorf("Expected MaxEditRekamMedisJam 72, got %d", cfgFallback.MaxEditRekamMedisJam)
+	}
+	if cfgFallback.MaxEditRekamMedisRanapJam != 72 {
+		t.Errorf("Expected MaxEditRekamMedisRanapJam fallback to 72, got %d", cfgFallback.MaxEditRekamMedisRanapJam)
+	}
+	if cfgFallback.MaxEditRekamMedisRalanJam != 24 {
+		t.Errorf("Expected MaxEditRekamMedisRalanJam to remain default 24, got %d", cfgFallback.MaxEditRekamMedisRalanJam)
+	}
+
+	t.Setenv("MAX_EDIT_REKAM_MEDIS_RALAN_JAM", "12")
+	t.Setenv("MAX_EDIT_REKAM_MEDIS_RANAP_JAM", "96")
+	cfgCustom := config.Load()
+	if cfgCustom.MaxEditRekamMedisRalanJam != 12 {
+		t.Errorf("Expected MaxEditRekamMedisRalanJam 12, got %d", cfgCustom.MaxEditRekamMedisRalanJam)
+	}
+	if cfgCustom.MaxEditRekamMedisRanapJam != 96 {
+		t.Errorf("Expected MaxEditRekamMedisRanapJam 96, got %d", cfgCustom.MaxEditRekamMedisRanapJam)
+	}
+}

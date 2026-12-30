@@ -18,9 +18,11 @@ import (
 func main() {
 	cfg := config.Load()
 	log := logger.New()
+	defer log.Close()
 
 	if err := cfg.Validate(); err != nil {
 		log.Error("Konfigurasi tidak valid: %v", err)
+		_ = log.Close()
 		os.Exit(1)
 	}
 
@@ -29,6 +31,7 @@ func main() {
 	)
 	if err != nil {
 		log.Error("Database MySQL connection failed: %v", err)
+		_ = log.Close()
 		os.Exit(1)
 	}
 	defer db.Close()
@@ -51,6 +54,7 @@ func main() {
 		log.Info("Starting server '%s' (%s mode) on %s...", cfg.AppName, cfg.AppEnv, serverAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("Failed to start server: %v", err)
+			_ = log.Close()
 			os.Exit(1)
 		}
 	}()
@@ -80,8 +84,10 @@ func main() {
 
 	if shutdownErr != nil {
 		_ = db.Close()
+		_ = log.Close()
 		os.Exit(1)
 	}
 
 	log.Info("Server stopped gracefully")
+	_ = log.Close()
 }

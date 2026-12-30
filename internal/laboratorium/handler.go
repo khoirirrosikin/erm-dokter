@@ -167,7 +167,8 @@ func (h *Handler) DetailHasilLab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := shared.ParseStatusLanjut(r.PathValue("status_lanjut")); !ok {
+	statusLanjut, ok := shared.ParseStatusLanjut(r.PathValue("status_lanjut"))
+	if !ok {
 		apperror.HandleError(w, apperror.NewBusinessError("Status lanjut tidak valid"))
 		return
 	}
@@ -197,7 +198,7 @@ func (h *Handler) DetailHasilLab(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(plainId, "~")
-	if len(parts) != 4 {
+	if len(parts) != 4 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" || strings.TrimSpace(parts[3]) == "" {
 		apperror.HandleError(w, apperror.NewBusinessError("Format ID hasil laboratorium tidak valid"))
 		return
 	}
@@ -212,13 +213,18 @@ func (h *Handler) DetailHasilLab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := h.service.GetDetailHasilLab(r.Context(), kat, noRawat, kodeTindakan, tanggalPeriksa, jamPeriksa)
+	data, err := h.service.GetDetailHasilLab(r.Context(), kat, noRawat, statusLanjut, kodeTindakan, tanggalPeriksa, jamPeriksa)
 	if err != nil {
 		apperror.HandleError(w, err)
 		return
 	}
+	if data == nil {
+		apperror.HandleError(w, apperror.NewNotFoundError("Data hasil laboratorium tidak ditemukan"))
+		return
+	}
 
 	h.encryptHasilLab(data, idKunjungan)
+	data.Id = idHasil
 	response.Success(w, "Berhasil mengambil detail hasil laboratorium", data)
 }
 

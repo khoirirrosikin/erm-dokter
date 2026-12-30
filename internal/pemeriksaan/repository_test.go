@@ -130,3 +130,30 @@ func TestRepository_SimpanDanUpdatePemeriksaan_KesadaranArgs(t *testing.T) {
 	}
 }
 
+func TestRepository_DaftarPemeriksaan_EmptyListNoRawat(t *testing.T) {
+	db, drv := openStubPemeriksaanDB(t)
+	repo := NewRepository(db)
+
+	for _, listNoRawat := range [][]string{nil, {}} {
+		items, total, err := repo.DaftarPemeriksaan(context.Background(), listNoRawat, shared.StatusLanjutRawatJalan, FilterDaftarPemeriksaan{Page: 1, Limit: 20})
+		if err != nil {
+			t.Fatalf("unexpected error for empty listNoRawat: %v", err)
+		}
+		if items == nil || len(items) != 0 || total != 0 {
+			t.Fatalf("expected non-nil empty slice and total=0, got nil=%v len=%d total=%d", items == nil, len(items), total)
+		}
+	}
+	if len(drv.calls) != 0 {
+		t.Fatalf("expected 0 DB calls for empty listNoRawat, got %d", len(drv.calls))
+	}
+}
+
+func TestRepository_SelectQueriesWrapDateFormatWithCoalesce(t *testing.T) {
+	if !strings.Contains(selectPemeriksaanRalan, "COALESCE(DATE_FORMAT(pr.tgl_perawatan, '%%Y-%%m-%%d'), '')") {
+		t.Errorf("selectPemeriksaanRalan must wrap DATE_FORMAT with COALESCE")
+	}
+	if !strings.Contains(selectPemeriksaanRanap, "COALESCE(DATE_FORMAT(pr.tgl_perawatan, '%%Y-%%m-%%d'), '')") {
+		t.Errorf("selectPemeriksaanRanap must wrap DATE_FORMAT with COALESCE")
+	}
+}
+

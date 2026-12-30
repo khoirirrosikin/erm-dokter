@@ -1,7 +1,11 @@
 package radiologi_test
 
 import (
+	"encoding/json"
+	"fmt"
+	"math"
 	"testing"
+	"time"
 
 	"erm-dokter/internal/radiologi"
 )
@@ -118,7 +122,7 @@ func TestFilterRiwayatRadiologi_Validate(t *testing.T) {
 				if errs == nil {
 					t.Fatalf("Expected validation error, got nil")
 				}
-				if _, ok := errs[tt.errorField]; !ok {
+				if _, ok := errs.Fields[tt.errorField]; !ok {
 					t.Errorf("Expected error in field %s, got errors: %v", tt.errorField, errs)
 				}
 				return
@@ -216,10 +220,10 @@ func TestSimpanPermintaanRadiologiRequest_SanitizeAndValidate(t *testing.T) {
 	if errsInvalid == nil {
 		t.Fatalf("Expected validation error for empty fields, got nil")
 	}
-	if _, ok := errsInvalid["no_rawat"]; !ok {
+	if _, ok := errsInvalid.Fields["no_rawat"]; !ok {
 		t.Errorf("Expected no_rawat error, got %v", errsInvalid)
 	}
-	if _, ok := errsInvalid["pemeriksaan"]; !ok {
+	if _, ok := errsInvalid.Fields["pemeriksaan"]; !ok {
 		t.Errorf("Expected pemeriksaan error, got %v", errsInvalid)
 	}
 
@@ -234,7 +238,7 @@ func TestSimpanPermintaanRadiologiRequest_SanitizeAndValidate(t *testing.T) {
 		},
 	}
 	errsDup := dupReq.Validate()
-	if errsDup == nil || errsDup["pemeriksaan[1].id_tindakan"] == "" {
+	if errsDup == nil || errsDup.Fields["pemeriksaan[1].id_tindakan"] == "" {
 		t.Fatalf("Expected duplicate id_tindakan validation error on pemeriksaan[1].id_tindakan, got %v", errsDup)
 	}
 }
@@ -261,4 +265,73 @@ func TestFilterRiwayatPermintaanRadiologi_SanitizeAndValidate(t *testing.T) {
 	if errs != nil {
 		t.Fatalf("Expected valid filter, got %v", errs)
 	}
+}
+
+func TestRadiologi_Batch4Models(t *testing.T) {
+	t.Run("PemeriksaanRadiologiItem selalu menyertakan biaya meski 0", func(t *testing.T) {
+		item := radiologi.PemeriksaanRadiologiItem{
+			IdTindakan:   "tok-1",
+			KodeTindakan: "RAD01",
+			NamaTindakan: "Thorax",
+			Biaya:        0,
+			StatusBayar:  "Belum",
+		}
+		raw, _ := json.Marshal(item)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		if _, ok := m["biaya"]; !ok {
+			t.Fatalf("expected biaya=0 to be present in JSON, got %s", string(raw))
+		}
+	})
+
+	t.Run("ParseIdHasilRadiologi menolak segmen kosong atau whitespace", func(t *testing.T) {
+		badKeys := []string{
+			"2026/04/22/000001~~2026-04-22~10:00:00",
+			"~RAD01~2026-04-22~10:00:00",
+			"2026/04/22/000001~RAD01~ ~10:00:00",
+			"2026/04/22/000001~RAD01~2026-04-22~",
+		}
+		for _, key := range badKeys {
+			if _, err := radiologi.ParseIdHasilRadiologi(key); err == nil {
+				t.Errorf("expected error for key %q, got nil", key)
+			}
+		}
+	})
+
+	t.Run("FilterRiwayatRadiologi dan FilterRiwayatPermintaanRadiologi Offset aman dari overflow", func(t *testing.T) {
+		if got := (radiologi.FilterRiwayatRadiologi{Page: math.MaxInt, Limit: 100}).Offset(); got != math.MaxInt {
+			t.Errorf("FilterRiwayatRadiologi expected math.MaxInt, got %d", got)
+		}
+		if got := (radiologi.FilterRiwayatPermintaanRadiologi{Page: math.MaxInt, Limit: 100}).Offset(); got != math.MaxInt {
+			t.Errorf("FilterRiwayatPermintaanRadiologi expected math.MaxInt, got %d", got)
+		}
+		if got := (radiologi.FilterRiwayatRadiologi{Page: 0, Limit: 10}).Offset(); got != 0 {
+			t.Errorf("expected 0 for Page=0, got %d", got)
+		}
+	})
+
+	t.Run("SimpanPermintaanRadiologiRequest membatasi maksimal 200 item pemeriksaan", func(t *testing.T) {
+		past := time.Now().Add(-5 * time.Minute)
+		items200 := make([]radiologi.ItemPemeriksaanRadiologiRequest, radiologi.MaxPemeriksaanRadiologiPerRequest)
+		for i := range items200 {
+			items200[i] = radiologi.ItemPemeriksaanRadiologiRequest{IdTindakan: fmt.Sprintf("enc-rad-%d", i)}
+		}
+		reqOK := radiologi.SimpanPermintaanRadiologiRequest{
+			NoRawat:           "2026/09/05/000001",
+			TanggalPermintaan: past.Format("2006-01-02"),
+			JamPermintaan:     past.Format("15:04:05"),
+			DiagnosaKlinis:    "Batuk",
+			InformasiTambahan: "-",
+			Pemeriksaan:       items200,
+		}
+		if errs := reqOK.Validate(); errs != nil {
+			t.Fatalf("expected 200 radiologi items to pass, got %+v", errs)
+		}
+
+		reqOver := reqOK
+		reqOver.Pemeriksaan = append(items200, radiologi.ItemPemeriksaanRadiologiRequest{IdTindakan: "enc-rad-201"})
+		if errs := reqOver.Validate(); errs == nil || errs.Fields["pemeriksaan"] == "" {
+			t.Fatalf("expected error on pemeriksaan for 201 radiologi items, got %+v", errs)
+		}
+	})
 }
